@@ -38,6 +38,11 @@ if [ -f "$REPOSITORY/model-creds.env" ]; then
 fi
 python3 -m agent_engineering_kit.cli models sync
 
+# Заполненные настройки перечитываются resync и сразу применяются к клиентам.
+if [ -f "$REPOSITORY/kit-settings.env" ] || [ -f "$DATA_HOME/kit-settings.env" ]; then
+    python3 -m agent_engineering_kit.cli resync --no-update
+fi
+
 printf '%s\n' "agent-kit установлен. Канонический repository: $REPOSITORY"
 printf '%s\n' "Не перемещайте checkout без повторного запуска bootstrap/install.sh."
 printf '%s\n' "Запустите: agent-kit resync --no-update && agent-kit validate --ci && agent-kit doctor"

@@ -73,7 +73,7 @@ class ExternalSkillManager:
                 )
                 raise AgentKitError(f"Некорректный local skill override: {errors}")
         effective_by_id = {item["id"]: item for item in effective}
-        decisions = resolve_access({item["id"] for item in items}, self.paths.overrides, "skills", self.project_id)
+        decisions = resolve_access({item["id"] for item in items}, self.paths.overrides, "skills", self.project_id, repository=self.repository)
         available: list[dict[str, Any]] = []
         for catalog_item in items:
             identifier = catalog_item["id"]
@@ -164,6 +164,9 @@ class ExternalSkillManager:
         return root / f"{identifier}-{uuid.uuid4().hex}"
 
     def _validate_model_policy(self, candidate: Path, item: dict[str, Any]) -> list[str]:
+        from .local_runtime import model_enforcement
+        if not model_enforcement(self.paths, self.project_id):
+            return []
         policy = load_policy(self.repository, local_path=self.paths.overrides / "models.yaml")
         allowed = allowed_model_references(policy)
         errors: list[str] = []
