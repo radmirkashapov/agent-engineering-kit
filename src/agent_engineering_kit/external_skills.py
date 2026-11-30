@@ -73,7 +73,7 @@ class ExternalSkillManager:
                 )
                 raise AgentKitError(f"Некорректный local skill override: {errors}")
         effective_by_id = {item["id"]: item for item in effective}
-        decisions = resolve_access({item["id"] for item in items}, self.paths.overrides, "skills", self.project_id)
+        decisions = resolve_access({item["id"] for item in items}, self.paths.overrides, "skills", self.project_id, repository=self.repository)
         available: list[dict[str, Any]] = []
         for catalog_item in items:
             identifier = catalog_item["id"]

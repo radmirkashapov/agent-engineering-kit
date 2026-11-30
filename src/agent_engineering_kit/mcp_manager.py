@@ -86,7 +86,7 @@ class McpManager:
             ):
                 if isinstance(url, str) and url_contains_credentials(url):
                     raise AgentKitError(f"MCP {item['id']}: credentials запрещены в URL")
-        decisions = resolve_access(set(effective_by_id) | {item["id"] for item in items}, self.paths.overrides, "mcp", project.identifier if project else None)
+        decisions = resolve_access(set(effective_by_id) | {item["id"] for item in items}, self.paths.overrides, "mcp", project.identifier if project else None, repository=self.repository)
         available: list[dict[str, Any]] = []
         for catalog_item in items:
             identifier = catalog_item["id"]
@@ -227,6 +227,13 @@ class McpManager:
         return signals
 
     def is_enabled(self, item: dict[str, Any], project: LogicalProject | None = None) -> bool:
+        from .settings_env import read_settings
+        settings = read_settings(self.repository, self.paths.overrides, project.identifier if project else None)
+        allow, block = settings.get('KIT_MCP_ALLOW', []), settings.get('KIT_MCP_BLOCK', [])
+        if '*' in block or item['id'] in block:
+            return False
+        if allow:
+            return '*' in allow or item['id'] in allow
         activation_policy = load_activation(self.repository)
         if item["id"] in activation_policy["disabled"]:
             return False

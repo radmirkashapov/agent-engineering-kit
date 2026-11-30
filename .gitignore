@@ -15,6 +15,7 @@ state/
 projects/
 
 # Secrets
+kit-settings.env
 .env
 .env.*
 !.env.example

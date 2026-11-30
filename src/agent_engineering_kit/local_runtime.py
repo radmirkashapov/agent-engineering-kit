@@ -21,7 +21,8 @@ def model_enforcement(paths: KitPaths, project_id: str | None = None) -> bool:
             if set(value) != {'version', 'enabled'} or value['version'] != 1 or not isinstance(value['enabled'], bool):
                 raise AgentKitError(f'Некорректный режим моделей: {path}')
             enabled = value['enabled']
-    return enabled
+    from .settings_env import read_settings
+    return read_settings(paths.repository, paths.overrides, project_id).get('KIT_MODEL_ENFORCEMENT', enabled)
 
 
 def set_model_enforcement(root: Path, enabled: bool) -> None:

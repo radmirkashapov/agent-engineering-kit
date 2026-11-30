@@ -53,6 +53,7 @@ def resolve_access(
     override_root: Path,
     kind: str,
     project_id: str | None = None,
+    *, repository: Path | None = None,
 ) -> dict[str, AccessDecision]:
     """Определить доступность известных идентификаторов по слоям политик."""
     _validate_kind(kind)
@@ -71,6 +72,14 @@ def resolve_access(
                 decisions[identifier] = AccessDecision(identifier, False, f"blocked:{layer}")
             elif allow and identifier not in allow:
                 decisions[identifier] = AccessDecision(identifier, False, f"not-allowed:{layer}")
+    from .settings_env import read_settings
+    settings = read_settings(repository, override_root, project_id)
+    allow_key, block_key = f'KIT_{kind.upper()}_ALLOW', f'KIT_{kind.upper()}_BLOCK'
+    if allow_key in settings or block_key in settings:
+        allow, block = set(settings.get(allow_key, [])), set(settings.get(block_key, []))
+        for identifier in identifiers:
+            enabled = identifier not in block and '*' not in block and (not allow or '*' in allow or identifier in allow)
+            decisions[identifier] = AccessDecision(identifier, enabled, 'allowed:kit-settings' if enabled else 'blocked:kit-settings')
     return decisions
 
 
@@ -78,12 +87,20 @@ def validate_access(
     identifiers_by_kind: dict[str, set[str]],
     override_root: Path,
     project_id: str | None = None,
+    *, repository: Path | None = None,
 ) -> ValidationResult:
     """Проверить схемы политик, неизвестные идентификаторы и конфликты списков."""
     result = ValidationResult()
     unknown_kinds = set(identifiers_by_kind) - ACCESS_KINDS
     if unknown_kinds:
         raise AgentKitError(f"Неподдерживаемые типы политик доступа: {sorted(unknown_kinds)}")
+    from .settings_env import read_settings
+    settings = read_settings(repository, override_root, project_id)
+    for kind, known in identifiers_by_kind.items():
+        selected = set(settings.get(f'KIT_{kind.upper()}_ALLOW', [])) | set(settings.get(f'KIT_{kind.upper()}_BLOCK', []))
+        unknown = selected - known - {'*'}
+        if unknown:
+            result.error('settings', f'kit-settings.env: неизвестные ID для {kind}: {sorted(unknown)}')
     for layer, path in _layers(override_root, project_id):
         if not path.is_file():
             continue

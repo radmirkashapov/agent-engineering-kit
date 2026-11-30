@@ -94,7 +94,7 @@ def load_conventions(repository: Path, project: LogicalProject | None = None, *,
         from .access import resolve_access
         project_id = project.identifier if project else None
         items = apply_local_overrides(items, paths.overrides, 'conventions', project_id)
-        decisions = resolve_access({item['id'] for item in items}, paths.overrides, 'conventions', project_id)
+        decisions = resolve_access({item['id'] for item in items}, paths.overrides, 'conventions', project_id, repository=repository)
         items = [item for item in items if decisions[item['id']].enabled]
         for item in items:
             result = validate_instance({'version': 1, 'conventions': [{k: v for k, v in item.items() if k != 'source'}]}, repository / 'schemas/conventions.schema.json', 'effective conventions')

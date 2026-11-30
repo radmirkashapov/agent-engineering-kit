@@ -36,6 +36,12 @@ if (Test-Path (Join-Path $Repository "model-creds.env")) {
 }
 python -m agent_engineering_kit.cli models sync
 
+# Заполненные настройки сразу применяются той же синхронизацией, что и в CLI.
+if ((Test-Path (Join-Path $Repository "kit-settings.env")) -or (Test-Path (Join-Path $DataHome "kit-settings.env"))) {
+    python -m agent_engineering_kit.cli resync --no-update
+    if ($LASTEXITCODE -ne 0) { throw "Не удалось применить kit-settings.env" }
+}
+
 Write-Output "agent-kit установлен. Канонический repository: $Repository"
 Write-Output "Не перемещайте checkout без повторного запуска bootstrap/install.ps1."
 Write-Output "Запустите: agent-kit resync --no-update; agent-kit validate --ci; agent-kit doctor"

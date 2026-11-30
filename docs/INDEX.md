@@ -1,5 +1,7 @@
 # Индекс документации agent-engineering-kit
 
+- [Декларативные локальные настройки kit-settings.env](wiki/Kit-settings.md).
+
 - [Команды локального runtime: модели, overrides, область skills и Git-события](wiki/Local-runtime-commands.md).
 - [Архитектура локальной политики и проектной публикации](adr/0014-local-runtime-isolation.md).
 

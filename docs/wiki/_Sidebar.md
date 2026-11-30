@@ -25,6 +25,7 @@
 - [Overrides и ACL](Overrides)
 - [Локальная настройка и ограничения](Local-customization)
 - [Новые команды локального runtime](Local-runtime-commands)
+- [Настройки kit-settings.env](Kit-settings)
 - [Profiles и роли](Profiles-and-roles)
 - [Security scan и PR](Security-and-PR)
 - [Соглашения](Conventions)

@@ -88,6 +88,8 @@ def resync(
     expose_native: bool = True,
     force: bool = False,
 ) -> ResyncReport:
+    from .settings_env import read_settings
+    read_settings(repository, paths.overrides, project.identifier if project else None)
     if update_kit:
         update_repository(repository)
     ensure_runtime(paths)

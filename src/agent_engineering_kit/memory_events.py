@@ -34,6 +34,9 @@ def install_memory_hooks(root: Path):
 
 
 def enqueue(project, paths):
+    from .settings_env import read_settings
+    if not read_settings(paths.repository, paths.overrides, project.identifier).get('KIT_MEMORY_AUTO_UPDATE', True):
+        return
     key = hashlib.sha256(str(project.root).encode()).hexdigest()[:16]
     target = paths.projects / project.identifier / 'state' / f'memory-pending-{key}.json'
     # Изменения без коммита учитываются по содержимому diff, а не только HEAD.

@@ -1,5 +1,7 @@
 # agent-engineering-kit
 
+Для декларативной настройки скопируйте `kit-settings.example.env` в `kit-settings.env` и заполните нужные параметры. Bootstrap автоматически применит файл; после дальнейших изменений запускайте `agent-kit resync --no-update`. Подробности и приоритет слоёв — в [wiki](docs/wiki/Kit-settings.md).
+
 Локальный выбор модели: `agent-kit models enforcement off --scope global --resync`. Эта настройка сохраняет корпоративные исходники и CI baseline. Выбор компонентов, проектная публикация и автообновление памяти описаны в [руководстве локального runtime](docs/wiki/Local-runtime-commands.md).
 
 ## Что это

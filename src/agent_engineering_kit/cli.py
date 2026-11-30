@@ -457,7 +457,10 @@ def _current_or_explicit_project(value: str | None, paths: KitPaths) -> LogicalP
     return project
 
 
-def _refresh_project_memory(repository: Path, paths: KitPaths, project: LogicalProject) -> dict:
+def _refresh_project_memory(repository: Path, paths: KitPaths, project: LogicalProject, *, automatic: bool = True) -> dict:
+    from .settings_env import read_settings
+    if automatic and not read_settings(repository, paths.overrides, project.identifier).get('KIT_MEMORY_AUTO_UPDATE', True):
+        return {'status': 'SKIPPED', 'reason': 'KIT_MEMORY_AUTO_UPDATE=false'}
     report = ProjectMemoryManager(repository, paths).index(project, mode="refresh")
     if report["status"] == "FAIL":
         raise AgentKitError("Обновление памяти проекта завершилось ошибкой")
@@ -1045,7 +1048,7 @@ def run(argv: list[str] | None = None) -> int:
             return 1 if preview["status"] in {"BLOCKED", "MISMATCHED"} else 0
         if args.command == "project" and args.project_command == "memory-refresh":
             project = _project_reference(args.path, paths)
-            print(json.dumps(_refresh_project_memory(repository, paths, project), ensure_ascii=False, indent=2))
+            print(json.dumps(_refresh_project_memory(repository, paths, project, automatic=False), ensure_ascii=False, indent=2))
             return 0
         if args.command == "run" and args.run_command == "prepare":
             agent_kit_status = read_status(paths)

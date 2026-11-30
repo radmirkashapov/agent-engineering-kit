@@ -336,6 +336,13 @@ def _install_project_provenance_hooks(project: LogicalProject) -> None:
             install_memory_hooks(path)
 
 
+def _initial_memory_index(repository: Path, paths: KitPaths, project: LogicalProject) -> dict:
+    from .settings_env import read_settings
+    if not read_settings(repository, paths.overrides, project.identifier).get('KIT_MEMORY_AUTO_UPDATE', True):
+        return {'status': 'SKIPPED', 'reason': 'KIT_MEMORY_AUTO_UPDATE=false'}
+    return ProjectMemoryManager(repository, paths).index(project, mode='full')
+
+
 def init_project(
     root: Path,
     repository: Path,
@@ -383,7 +390,7 @@ def init_project(
                 )
         _install_project_provenance_hooks(project)
         register_integrations(project, repository, paths)
-        memory_report = ProjectMemoryManager(repository, paths).index(project, mode="full")
+        memory_report = _initial_memory_index(repository, paths, project)
         if memory_report["status"] == "FAIL":
             raise AgentKitError("Индексация памяти проекта завершилась ошибкой")
         return project
@@ -451,7 +458,7 @@ def init_project(
     project = LogicalProject(root, manifest_path, manifest)
     _install_project_provenance_hooks(project)
     register_integrations(project, repository, paths)
-    memory_report = ProjectMemoryManager(repository, paths).index(project, mode="full")
+    memory_report = _initial_memory_index(repository, paths, project)
     if memory_report["status"] == "FAIL":
         raise AgentKitError("Индексация памяти проекта завершилась ошибкой")
     return project

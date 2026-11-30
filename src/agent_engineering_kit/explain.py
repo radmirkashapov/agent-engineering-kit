@@ -26,7 +26,9 @@ def explain(repository: Path, paths: KitPaths, start: Path, *, output_format: st
     resolved_policy = effective_policy(repository, paths, project)
     agent_kit_status = read_status(paths)
     if output_format == "json":
+        from .settings_env import read_settings
         return json.dumps({
+            "kit_settings": read_settings(repository, paths.overrides, project.identifier if project else None),
             "revision": revision(repository),
             "project_id": project.identifier if project else None,
             "policy": resolved_policy.as_dict(),

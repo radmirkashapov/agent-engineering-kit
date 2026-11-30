@@ -340,7 +340,7 @@ def _mcp_execution_contract(repository: Path, paths: KitPaths | None = None) -> 
     source = repository / "rules" / "mcp-execution.md"
     if paths is not None and source.is_file():
         items = apply_local_overrides([{'id': 'mcp-execution', 'content': source.read_text(encoding='utf-8')}], paths.overrides, 'rules')
-        access = resolve_access({'mcp-execution'}, paths.overrides, 'rules')
+        access = resolve_access({'mcp-execution'}, paths.overrides, 'rules', repository=repository)
         return items[0]['content'] if items and access['mcp-execution'].enabled else ''
     try:
         content = source.read_text(encoding="utf-8").strip()
@@ -439,7 +439,7 @@ def effective_skill_sources(
     catalog = [item for item, _ in resolve_desired(repository, "skills")]
     catalog_urls = {item["id"]: item.get("source", {}).get("repository") for item in catalog}
     effective_catalog = apply_local_overrides(catalog, paths.overrides, "skills", project_id)
-    access = resolve_access({item["id"] for item in catalog}, paths.overrides, "skills", project_id)
+    access = resolve_access({item["id"] for item in catalog}, paths.overrides, "skills", project_id, repository=repository)
     manager = ExternalSkillManager(repository, paths, project_id=project_id)
     local_packages = []
     for item in effective_catalog:
@@ -526,7 +526,7 @@ def effective_skill_sources(
                 raise AgentKitError(f'Источник {preference} недоступен для skill {identifier}')
             sources[identifier] = replace(chosen, shadowed=tuple(replace(item, shadowed=()) for item in candidates if item is not chosen))
     access = resolve_access({source.catalog_id or identifier for identifier, source in sources.items()},
-                            paths.overrides, "skills", project_id)
+                            paths.overrides, "skills", project_id, repository=repository)
     resolved: dict[str, EffectiveSkillSource] = {}
     for identifier, source in sources.items():
         decision = access[source.catalog_id or identifier]
@@ -729,7 +729,7 @@ def _sync_clients(
         enforced={item["id"] for item in rules if item["policy"] == "enforced"},
     )
     def selected(items, kind):
-        access = resolve_access({item['id'] for item in items}, paths.overrides, kind, project_id)
+        access = resolve_access({item['id'] for item in items}, paths.overrides, kind, project_id, repository=repository)
         return [item for item in items if access[item['id']].enabled]
     effective_agents = selected(effective_agents, 'agents')
     effective_rules = selected(effective_rules, 'rules')

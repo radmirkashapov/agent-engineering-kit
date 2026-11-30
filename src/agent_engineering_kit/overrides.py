@@ -183,6 +183,7 @@ def validate_overrides(
             },
             override_root,
             project_id,
+            repository=repository,
         )
     )
     registry_path = repository / "mcp" / "registry.yaml"
