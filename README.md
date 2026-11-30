@@ -23,11 +23,14 @@
 # Создать private env-файлы до bootstrap. Они уже исключены из Git.
 cp mcp-creds.example.env mcp-creds.env
 cp model-creds.example.env model-creds.env
+# Необязательно: локальные переключатели и выбор компонентов.
+cp kit-settings.example.env kit-settings.env
 
 # Заполнить только нужные значения: URL и token корпоративных MCP,
 # а также ключи provider моделей. Пустые строки допустимы.
 $EDITOR mcp-creds.env
 $EDITOR model-creds.env
+$EDITOR kit-settings.env
 
 # Bootstrap импортирует оба файла в private vault и применяет разрешённые MCP.
 # Docker Desktop/Engine нужен для GitHub, SonarQube и выбранного Docker MCP Toolkit.
@@ -51,8 +54,10 @@ agent-kit help
 # Создать private env-файлы до bootstrap и заполнить только нужные значения.
 Copy-Item mcp-creds.example.env mcp-creds.env
 Copy-Item model-creds.example.env model-creds.env
+Copy-Item kit-settings.example.env kit-settings.env
 notepad mcp-creds.env
 notepad model-creds.env
+notepad kit-settings.env
 
 # Docker Desktop должен быть запущен, если включаются Docker MCP.
 .\bootstrap\install.ps1
@@ -81,6 +86,37 @@ agent-kit config explain .
 ```
 
 Kit не заменяет Git, Pull Request, CI или выбранный AI-клиент. Он формирует согласованную конфигурацию, а разработка, commit, push и PR выполняются штатными средствами Git и платформы репозитория.
+
+## Локальные настройки kit-settings.env
+
+`kit-settings.example.env` содержит подробные комментарии и закомментированные примеры. Раскомментируйте только нужные параметры в `kit-settings.env`. Bootstrap применит заполненный файл; после редактирования выполните `agent-kit resync --no-update` и при необходимости перезапустите клиентскую сессию.
+
+| Параметр | Что меняет |
+| --- | --- |
+| `KIT_MODEL_ENFORCEMENT` | `true` сохраняет обычную политику моделей Kit. `false` снимает структурированную привязку к конкретным моделям в runtime-копиях skills и effective agents/rules: модель выбирается в клиенте. Каталог providers, API keys, исходники и CI baseline сохраняются; требования reasoning/coding остаются. |
+| `KIT_MEMORY_AUTO_UPDATE` | `true` включает автоматическую индексацию при init и обновления памяти при управляемой работе и Git-событиях. `false` оставляет существующие индексы без автообновления. Явный `agent-kit project memory-refresh` работает в обоих режимах. Нужны доступные Codebase Memory/Serena; `SKIPPED` означает отсутствие индексации. |
+| `KIT_SKILLS_ALLOW/BLOCK` | Выбирает навыки по ID из `agent-kit skills available`. |
+| `KIT_AGENTS_ALLOW/BLOCK` | Выбирает роли по ID из `agents/*.md`. |
+| `KIT_RULES_ALLOW/BLOCK` | Выбирает инструкции по имени `rules/<id>.md` без расширения. |
+| `KIT_CONVENTIONS_ALLOW/BLOCK` | Выбирает соглашения по полю `id` внутри YAML, включая подключённые соглашения проекта. |
+| `KIT_MCP_ALLOW/BLOCK` | Выбирает серверы по ID; непустой ALLOW явно активирует выбранные MCP, но не заменяет установку, credentials и проверку технических границ. |
+
+Например, следующий файл оставляет три rules и два conventions:
+
+```dotenv
+# Работать с моделью, выбранной в клиенте; автоматически обновлять память.
+KIT_MODEL_ENFORCEMENT=false
+KIT_MEMORY_AUTO_UPDATE=true
+# Только указанные rules и conventions.
+KIT_RULES_ALLOW=git,testing,review
+KIT_CONVENTIONS_ALLOW=worktree-ownership,project-knowledge
+```
+
+Для исключения только отдельных элементов вместо соответствующего ALLOW используйте `KIT_RULES_BLOCK=documentation` или `KIT_CONVENTIONS_BLOCK=adr-history`. Остальной набор сохранится. Технические проверки Kit, например запрет секретов в Git, остаются отдельными от выбираемых инструкций.
+
+ID разделяются запятыми. Пустой ALLOW разрешает весь доступный набор, `BLOCK=*` отключает весь тип. Если задан хотя бы один ключ пары, env заменяет обычное ACL-решение для этого типа; если оба отсутствуют — сохраняется прежнее поведение. Удаление строки возвращает настройки предыдущего слоя. Замена содержимого компонентов остаётся в YAML/Markdown-overrides.
+
+Приоритет файлов: checkout Kit → `<data>/kit-settings.env` → `<data>/overrides/projects/<project-id>/kit-settings.env`. Файлы читаются заново без shell-подстановок; это не фоновый watcher. Секреты храните отдельно в credentials-файлах. Подробности — в [wiki](docs/wiki/Kit-settings.md).
 
 ## Связь с agent harness
 
