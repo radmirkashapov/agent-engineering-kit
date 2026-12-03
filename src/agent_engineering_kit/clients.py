@@ -268,6 +268,8 @@ def _sync_codex_mcp(
         lines = [f"[mcp_servers.{name}]"]
         if item["installation"]["type"] == "remote":
             lines.append(f"url = {json.dumps(resolved_endpoint(item, endpoint_values), ensure_ascii=False)}")
+            if scopes := item["installation"].get("oauth_scopes"):
+                lines.append(f"scopes = {json.dumps(scopes, ensure_ascii=False)}")
         else:
             command = _managed_mcp_command(paths, item, manager)
             if command is None:

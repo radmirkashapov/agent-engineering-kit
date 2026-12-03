@@ -903,6 +903,10 @@ def run(argv: list[str] | None = None) -> int:
                 item = next((candidate for candidate in manager.available(project, access_profile=access_profile) if candidate["id"] == args.id), None)
                 if item is None:
                     raise AgentKitError(f"MCP не найден: {args.id}")
+                # Persist declared OAuth settings before starting a client-owned
+                # login. Codex reads `scopes` from its MCP record on every new
+                # session, so an ad-hoc `mcp login --scopes` alone is not enough.
+                register_native_mcp(repository, paths, project=project, access_profile=access_profile)
                 print(json.dumps(
                     reauthenticate_native_mcp(item, paths, clients=args.client, runner=run_command),
                     ensure_ascii=False,

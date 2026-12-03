@@ -310,7 +310,7 @@ agent-kit project init --help
 | `agent-kit config explain` | Показать effective configuration, выбранный harness и происхождение решений. |
 | `agent-kit skills ...` | Просмотреть, импортировать, включить, отключить или переопределить skills. |
 | `agent-kit mcp ...` | Просмотреть, включить, отключить или переопределить MCP. |
-| `agent-kit mcp oauth login <id>` | Переавторизовать remote OAuth MCP в доступных нативных CLI-клиентах. |
+| `agent-kit mcp oauth login <id>` | Синхронизировать managed MCP-конфигурации и переавторизовать remote OAuth MCP в доступных нативных CLI-клиентах. |
 | `agent-kit mcp launch-command <id>` | Создать контракт и JSON команды для ручной регистрации stdio MCP без Codex и Claude Code. |
 | `agent-kit mcp docker ...` | Управлять выделенным профилем Docker MCP Toolkit. |
 | `agent-kit override ...` | Управлять локальными overrides правил, ролей, policy, tools и harness. |
@@ -652,7 +652,7 @@ agent-kit task gc my-project TASK-123
 
 ### Codex и Codex Desktop
 
-Используются `~/.codex/AGENTS.md`, `~/.agents/skills` и `~/.codex/config.toml` (на Windows — `%USERPROFILE%\\.codex\\…`). Kit добавляет в TOML отдельный marker-блок с таблицами `mcp_servers.agent-kit-*`; пользовательские таблицы, model provider, approvals и другие поля не меняются. Старые одноимённые записи Kit мигрируются в этот блок, а чужие записи не удаляются.
+Используются `~/.codex/AGENTS.md`, `~/.agents/skills` и `~/.codex/config.toml` (на Windows — `%USERPROFILE%\\.codex\\…`). Kit добавляет в TOML отдельный marker-блок с таблицами `mcp_servers.agent-kit-*`; пользовательские таблицы, model provider, approvals и другие поля не меняются. Для remote OAuth Kit записывает объявленный `scopes`, поэтому Codex запрашивает их и после перезапуска. Старые одноимённые записи Kit мигрируются в этот блок, а чужие записи не удаляются.
 
 ### Claude Code
 
@@ -708,7 +708,7 @@ agent-kit security scan
 agent-kit mcp oauth login gitlab
 ```
 
-Команда сбрасывает прежнюю сессию и запускает native OAuth во всех доступных CLI-клиентах: Codex получает `mcp,read_api`, а OpenCode использует scope из managed MCP config. Ограничьте запуск конкретным клиентом через `--client codex` или `--client opencode`; повторяйте параметр для нескольких клиентов. Kit не принимает произвольные scopes, не читает и не переносит токены. Для Claude Code, Claude Desktop и Cline завершите OAuth в самом клиенте. Для stdio MCP проверьте учётные данные через `agent-kit mcp creds status`, обновите файл импорта и перезапустите клиент. Встроенный Context7 запускается через stdio с необязательным `CONTEXT7_API_KEY`, который launcher передаёт дочернему процессу.
+Команда сначала синхронизирует managed MCP-конфигурации, затем сбрасывает прежнюю сессию и запускает native OAuth во всех доступных CLI-клиентах: Codex сохраняет `scopes = ["mcp", "read_api"]` и получает `mcp,read_api` после каждого перезапуска, а OpenCode использует scope из managed MCP config. Ограничьте запуск конкретным клиентом через `--client codex` или `--client opencode`; повторяйте параметр для нескольких клиентов. Kit не принимает произвольные scopes, не читает и не переносит токены. Для Claude Code, Claude Desktop и Cline завершите OAuth в самом клиенте: их текущие конфигурационные контракты Kit не позволяют зафиксировать произвольный OAuth scope. Для stdio MCP проверьте учётные данные через `agent-kit mcp creds status`, обновите файл импорта и перезапустите клиент. Встроенный Context7 запускается через stdio с необязательным `CONTEXT7_API_KEY`, который launcher передаёт дочернему процессу.
 
 После ротации токена повторите `agent-kit mcp creds import --from ./mcp-creds.env` со всеми учётными данными, которые должны остаться в хранилище. Импорт целиком заменяет содержимое хранилища. Новый токен применяется при следующем запуске MCP. После изменения определения или команды запуска уже включённого MCP явно выполните `agent-kit resync --no-update`. Команда `agent-kit mcp creds clear --yes` очищает локальное хранилище учётных данных Kit. Клиенты и Docker Desktop управляют своими OAuth-сессиями отдельно. После настройки запустите `agent-kit security scan`.
 

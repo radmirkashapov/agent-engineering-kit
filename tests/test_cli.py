@@ -81,8 +81,14 @@ def test_mcp_oauth_login_reauthenticates_codex_with_declared_gitlab_scopes(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     calls: list[tuple[str, ...]] = []
+    synchronized: list[tuple[Path, Path, str]] = []
 
     monkeypatch.setattr(clients_module.shutil, "which", lambda executable: "/usr/bin/codex" if executable == "codex" else None)
+    monkeypatch.setattr(
+        cli_module,
+        "register_native_mcp",
+        lambda repository, paths, *, project, access_profile: synchronized.append((repository, paths.data, access_profile)),
+    )
 
     def fake_run_command(args: list[str], **_kwargs: object) -> CommandResult:
         calls.append(tuple(args))
@@ -96,6 +102,7 @@ def test_mcp_oauth_login_reauthenticates_codex_with_declared_gitlab_scopes(
         ("/usr/bin/codex", "mcp", "logout", "agent-kit-gitlab"),
         ("/usr/bin/codex", "mcp", "login", "agent-kit-gitlab", "--scopes", "mcp,read_api"),
     ]
+    assert synchronized == [(REPOSITORY, isolated_data, "readonly")]
     assert '"status": "AUTHENTICATED"' in capsys.readouterr().out
 
 
