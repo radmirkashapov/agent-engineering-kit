@@ -24,7 +24,6 @@ from .mcp_manager import McpManager
 from .mcp_client import McpToolClient
 from .mcp_credentials import McpCredentialStore
 from .mcp_launcher import registration_command
-from .mcp_oauth import reauthenticate_native_mcp
 from .events import read_events
 from .harness import resolve_harness
 from .io import markdown_frontmatter
@@ -202,10 +201,6 @@ def _parser() -> argparse.ArgumentParser:
     mcp_override.add_argument("--resync", action="store_true", help="Выполнить resync после успешного изменения")
     mcp_explain = mcp.add_parser("explain", help="Объяснить итоговое состояние MCP")
     mcp_explain.add_argument("id")
-    oauth = mcp.add_parser("oauth", help="Запустить native OAuth для remote MCP").add_subparsers(dest="oauth_command", required=True)
-    oauth_login = oauth.add_parser("login", help="Переавторизовать remote OAuth MCP в доступных клиентах")
-    oauth_login.add_argument("id", help="ID remote OAuth MCP")
-    oauth_login.add_argument("--client", action="append", choices=["codex", "opencode"], help="Клиент для OAuth; можно повторять")
     launch_command = mcp.add_parser(
         "launch-command",
         help="Создать команду для ручной регистрации stdio MCP",
@@ -901,20 +896,7 @@ def run(argv: list[str] | None = None) -> int:
             project = find_project(Path.cwd())
             manager = McpManager(repository, paths)
             access_profile = str(effective_policy(repository, paths, project).values["mcp.access_profile"])
-            if args.mcp_command == "oauth":
-                item = next((candidate for candidate in manager.available(project, access_profile=access_profile) if candidate["id"] == args.id), None)
-                if item is None:
-                    raise AgentKitError(f"MCP не найден: {args.id}")
-                # Persist declared OAuth settings before starting a client-owned
-                # login. Codex reads `scopes` from its MCP record on every new
-                # session, so an ad-hoc `mcp login --scopes` alone is not enough.
-                register_native_mcp(repository, paths, project=project, access_profile=access_profile)
-                print(json.dumps(
-                    reauthenticate_native_mcp(item, paths, clients=args.client, runner=run_command),
-                    ensure_ascii=False,
-                    indent=2,
-                ))
-            elif args.mcp_command in {"list", "status"}:
+            if args.mcp_command in {"list", "status"}:
                 _print_rows(manager.list(project, access_profile=access_profile))
             elif args.mcp_command == "available":
                 print(json.dumps(manager.available(project, access_profile=access_profile), ensure_ascii=False, indent=2))
