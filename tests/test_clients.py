@@ -178,6 +178,33 @@ def test_codex_mcp_merge_preserves_user_config_and_replaces_only_managed_block(t
     assert "startup_timeout_ms = 120000" in document
 
 
+def test_codex_remote_mcp_records_declared_oauth_scopes(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    paths = KitPaths(tmp_path, data, data / "runtime", data / "projects", data / "overrides")
+    home = tmp_path / "home"
+
+    class Manager:
+        @staticmethod
+        def executable(_item):
+            return None
+
+    _, _, path = _sync_codex_mcp(
+        paths,
+        {"gitlab": {
+            "id": "gitlab",
+            "installation": {
+                "type": "remote",
+                "endpoint": "https://gitlab.example.test/api/v4/mcp",
+                "oauth_scopes": ["mcp", "read_api"],
+            },
+        }},
+        Manager(), {}, home=home,
+    )
+
+    document = Path(path).read_text(encoding="utf-8")
+    assert 'scopes = ["mcp", "read_api"]' in document
+
+
 @pytest.mark.parametrize("layer", ["built-in", "external-catalog", "local-override", "local-package-override"])
 def test_skill_precedence_selects_one_directory_with_shadowed_provenance(tmp_path: Path, layer: str) -> None:
     real = Path(__file__).resolve().parents[1]

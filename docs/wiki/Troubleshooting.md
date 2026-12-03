@@ -14,7 +14,7 @@ agent-kit skills status
 
 Для stdio проверьте `agent-kit mcp creds status`, импортируйте нужные значения через `agent-kit mcp creds import --from <env-file>` и перезапустите клиент. В smoke-проверке отсутствовали токены GitHub, Sentry и SonarQube; `SENTRY_HOST` необязателен. Для удалённого MCP завершите OAuth в том же клиенте и профиле, где запрашиваете инструмент. Очистка локального хранилища не удаляет OAuth-состояние клиента или Docker Desktop.
 
-Для GitLab с обновлённым `read_api` scope сначала выполните `agent-kit mcp enable gitlab --scope global --resync`, затем `agent-kit mcp oauth login gitlab`. Команда переавторизует доступные Codex и OpenCode; `--client codex` или `--client opencode` выбирает один клиент. Если клиент не найден в `PATH` либо не имеет native OAuth CLI, завершите вход через его интерфейс. `agent-kit mcp creds clear --yes` не сбрасывает OAuth-состояние remote MCP.
+Для GitLab с обновлённым `read_api` scope выполните `agent-kit mcp oauth login gitlab`. Команда сначала обновляет managed MCP-конфигурации: для Codex сохраняет `scopes = ["mcp", "read_api"]`, для OpenCode — `oauth.scope = "mcp read_api"`; затем переавторизует доступные Codex и OpenCode. Это сохраняет запрошенный scope после перезапуска. `--client codex` или `--client opencode` выбирает один клиент. Если клиент не найден в `PATH` либо не имеет native OAuth CLI, завершите вход через его интерфейс. `agent-kit mcp creds clear --yes` не сбрасывает OAuth-состояние remote MCP.
 
 `Context7` может показывать `AUTH_REQUIRED`, пока OAuth не пройден в нужном клиенте и профиле. Это состояние авторизации интеграции; оно само по себе не указывает на ошибку установки.
 
