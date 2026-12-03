@@ -300,6 +300,36 @@ def test_missing_pinned_container_image_is_pulled_before_fast_path(tmp_path: Pat
     assert read_state(paths, "mcp", "github")["status"] == Lifecycle.ACTIVE.value
 
 
+def test_docker_off_is_warning_even_for_required_sonar(tmp_path, monkeypatch):
+    repository = Path(__file__).resolve().parents[1]
+    paths = KitPaths(repository, tmp_path, tmp_path/'runtime', tmp_path/'projects', tmp_path/'overrides')
+    calls = []
+    def runner(args, **kwargs):
+        calls.append(list(args))
+        return CommandResult(tuple(args), 1, '', 'Cannot connect to Docker daemon')
+    item, lock = next(row for row in resolve_desired(repository, 'mcp') if row[0]['id'] == 'sonarqube')
+    item = {**item, 'required': True}
+    manager = McpManager(repository, paths, runner=runner)
+    manager.desired = lambda *a, **kw: [(item, lock)]
+    manager.available = lambda *a, **kw: [{**item, 'enabled': True, 'access_reason': 'allowed'}]
+    manager.is_enabled = lambda *a: True
+    monkeypatch.setattr(manager, 'executable', lambda _: Path('/usr/bin/docker'))
+    result = manager.install()
+    assert result.ok
+    assert any(row.severity == 'WARNING' for row in result.diagnostics)
+    assert not any('pull' in call for call in calls)
+    assert manager.list()[0]['status'] == 'RUNTIME_UNAVAILABLE'
+    assert manager.doctor(credential_values={}).ok
+    manager.runner = lambda args, **kw: CommandResult(tuple(args), 0, 'ready', '')
+    assert manager.install().ok
+    assert read_state(paths, 'mcp', 'sonarqube')['status'] == 'ACTIVE'
+    def failed_pull(args, **kw):
+        return CommandResult(tuple(args), 1 if 'pull' in args else 0, '', 'registry failure' if 'pull' in args else '')
+    manager.runner = failed_pull
+    assert not manager.install(force=True).ok
+    assert read_state(paths, 'mcp', 'sonarqube')['status'] == 'ERROR'
+
+
 def test_corporate_capabilities_default_to_read_only(tmp_path: Path) -> None:
     repository = Path(__file__).resolve().parents[1]
     data = tmp_path / "data"

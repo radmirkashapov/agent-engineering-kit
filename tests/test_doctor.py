@@ -55,6 +55,16 @@ def test_doctor_reports_missing_required_name_only(doctor_context) -> None:
     assert "sentry: отсутствует обязательная переменная окружения SENTRY_ACCESS_TOKEN" in messages
 
 
+@pytest.mark.parametrize('content', ['{"registrations": [{"client": "codex", "mcp": "gitlab", "status": "AUTH_REQUIRED"}]}', '{broken'])
+def test_doctor_reads_registrations_without_logical_project(doctor_context, monkeypatch, content):
+    paths, _ = doctor_context
+    monkeypatch.setattr('agent_engineering_kit.doctor.find_project', lambda _: None)
+    paths.state.mkdir(parents=True, exist_ok=True)
+    (paths.state/'client-mcp-registrations.json').write_text(content, encoding='utf-8')
+    result = doctor(REPOSITORY, paths)
+    assert any(row.check == 'client-mcp-doctor' for row in result.diagnostics)
+
+
 def test_doctor_accepts_credential_from_vault(doctor_context, tmp_path: Path) -> None:
     paths, server = doctor_context
     source = tmp_path / "credentials.env"
