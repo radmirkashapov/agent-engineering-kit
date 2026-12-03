@@ -127,6 +127,7 @@ class McpToolClient:
             "authentication": installation.get("authentication"),
             "headers": headers,
             "oauth_storage": str(self.paths.data / "auth" / "mcp" / f"{server_id}.json"),
+            "oauth_scope": "mcp read_api" if server_id == "gitlab" else "read:jira:agent-interface",
         }
 
     async def _oauth_redirect(self, url: str) -> None:
@@ -157,13 +158,12 @@ class McpToolClient:
                     await session.initialize()
                     result = await session.call_tool(tool, arguments)
         else:
-            scope = "mcp" if server_id == "gitlab" else "read:jira:agent-interface"
             auth = OAuthClientProvider(
                 server_url=plan["endpoint"],
                 client_metadata=OAuthClientMetadata(
                     client_name="Agent Engineering Kit",
                     redirect_uris=[AnyUrl("http://localhost:8765/callback")],
-                    scope=scope,
+                    scope=plan["oauth_scope"],
                 ),
                 storage=FileTokenStorage(Path(plan["oauth_storage"])),
                 redirect_handler=self._oauth_redirect,
