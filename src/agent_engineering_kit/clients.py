@@ -132,6 +132,8 @@ def _sync_opencode_mcp(
         installation = item["installation"]
         if installation["type"] == "remote":
             entry = {"type": "remote", "url": resolved_endpoint(item, endpoint_values)}
+            if scopes := installation.get("oauth_scopes"):
+                entry["oauth"] = {"scope": " ".join(scopes)}
         else:
             binary = manager.executable(item)
             if binary is None:

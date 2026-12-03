@@ -127,7 +127,7 @@ class McpToolClient:
             "authentication": installation.get("authentication"),
             "headers": headers,
             "oauth_storage": str(self.paths.data / "auth" / "mcp" / f"{server_id}.json"),
-            "oauth_scope": "mcp read_api" if server_id == "gitlab" else "read:jira:agent-interface",
+            "oauth_scope": " ".join(installation.get("oauth_scopes", ["mcp"] if server_id == "gitlab" else ["read:jira:agent-interface"])),
         }
 
     async def _oauth_redirect(self, url: str) -> None:

@@ -39,7 +39,7 @@ agent-kit mcp enable github --scope global --resync
 
 В Git и конфигурациях хранятся только ссылки env:VARIABLE или имена переменных; secret values не помещают в YAML, client config, командную строку или отчёты. Vault принадлежит Kit, а OAuth-состояние принадлежит клиенту.
 
-Удалённая авторизация OAuth проходит в конкретном клиенте и профиле. Авторизация GitLab и Context7 не переносится автоматически между клиентами. При `AUTH_REQUIRED` сначала проверьте `agent-kit mcp creds status`; для stdio импортируйте недостающие переменные и перезапустите клиент, для удалённого MCP завершите OAuth в соответствующем профиле. Smoke-проверка показала, что токены GitHub, Sentry и SonarQube отсутствовали; `SENTRY_HOST` при этом необязателен.
+Удалённая авторизация OAuth проходит в конкретном клиенте и профиле. Авторизация GitLab и Context7 не переносится автоматически между клиентами. Для GitLab после `agent-kit mcp enable gitlab --scope global --resync` используйте `agent-kit mcp oauth login gitlab`: Kit сбросит прежнюю OAuth-сессию и запустит native login в доступных Codex и OpenCode. Codex запрашивает `mcp,read_api`, OpenCode берёт `mcp read_api` из managed config. Чтобы выбрать один клиент, передайте `--client codex` или `--client opencode`; токены между профилями Kit не читает и не переносит. Для Claude Code, Claude Desktop и Cline завершите OAuth в UI/CLI самого клиента. При `AUTH_REQUIRED` для stdio импортируйте недостающие переменные и перезапустите клиент. Smoke-проверка показала, что токены GitHub, Sentry и SonarQube отсутствовали; `SENTRY_HOST` при этом необязателен.
 
 agent-kit mcp launch-command <id> создаёт JSON command/args для ручной регистрации включённого stdio MCP. Команда учитывает текущий профиль доступа; remote OAuth она не заменяет.
 
