@@ -1,5 +1,7 @@
 # Индекс документации agent-engineering-kit
 
+- [Предложение: credentials для исполняемых скриптов skills](superpowers/specs/2026-12-03-skill-credentials-design.md).
+
 - [Декларативные локальные настройки kit-settings.env](wiki/Kit-settings.md).
 
 - [Команды локального runtime: модели, overrides, область skills и Git-события](wiki/Local-runtime-commands.md).
