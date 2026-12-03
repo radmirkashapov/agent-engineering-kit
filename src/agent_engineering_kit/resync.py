@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from .conventions import load_conventions
@@ -47,6 +47,7 @@ class ResyncReport:
     incomplete: list[str]
     project_skills: dict[str, object] | None = None
     docker_mcp_skipped: str | None = None
+    warnings: list[str] = field(default_factory=list)
 
 
 def build_session_manifest(
@@ -250,4 +251,5 @@ def resync(
         current_revision, security_state, skill_state, mcp_state,
         [str(path) for path in generated], changed, incomplete, project_skills,
         docker_mcp_skipped=docker_mcp_skipped,
+        warnings=[item.message for item in getattr(mcp_result, 'diagnostics', []) if item.severity == 'WARNING'],
     )

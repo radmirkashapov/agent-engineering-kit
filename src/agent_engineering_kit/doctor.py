@@ -45,7 +45,6 @@ def doctor(repository: Path, paths: KitPaths) -> ValidationResult:
     from .local_runtime import model_enforcement
     result.info('doctor', 'Model enforcement: ' + ('ON' if model_enforcement(paths, project.identifier if project else None) else 'OFF (client-selected model)'))
     if project:
-        import json
         for report in sorted((paths.projects / project.identifier / 'state').glob('memory-result-*.json')):
             try:
                 status = json.loads(report.read_text()).get('status', 'UNKNOWN')

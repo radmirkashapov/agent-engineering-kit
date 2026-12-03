@@ -507,11 +507,13 @@ def _scm_snapshots(paths: KitPaths, project_id: str, reference: str | None) -> l
 
 def _print_resync_report(report: ResyncReport) -> None:
     """Вывести единообразный итог resync."""
-    outcome = "Resync завершён с ограничениями" if report.incomplete else "Resync завершён"
+    outcome = "Resync завершён с ограничениями" if report.incomplete or getattr(report, 'warnings', []) else "Resync завершён"
     print(f"{outcome}: revision {report.revision}; changed={str(report.changed).lower()}")
     print(f"Skills: {len(report.skills)}; MCP: {len(report.mcp)}; clients: {len(report.clients)}")
     for limitation in report.incomplete:
         print(f"CONFIG_REQUIRED: {limitation}")
+    for warning in getattr(report, 'warnings', []):
+        print(f'WARNING: {warning}')
     if report.docker_mcp_skipped:
         print(f"SKIPPED: Docker MCP Toolkit: {report.docker_mcp_skipped}")
 

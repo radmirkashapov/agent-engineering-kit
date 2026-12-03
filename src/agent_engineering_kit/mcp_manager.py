@@ -245,6 +245,9 @@ class McpManager:
         activation = item.get("activation", "always")
         return activation == "always" or activation in self._project_signals(project)
 
+    def _docker_ready(self, executable) -> bool:
+        return bool(executable) and self.runner([str(executable), 'info', '--format', '{{.ServerVersion}}']).ok
+
     def install(
         self,
         *,
@@ -262,6 +265,11 @@ class McpManager:
             installation = item["installation"]
             current = read_state(self.paths, "mcp", identifier)
             executable = self.executable(item)
+            if installation.get('image') and not self._docker_ready(executable):
+                write_state(self.paths, 'mcp', identifier, Lifecycle.NOT_INSTALLED, revision=lock.revision,
+                            reason_code='docker-unavailable', reason='Docker недоступен; запустите Docker и повторите resync')
+                result.warning('mcp-install', f'{identifier}: Docker недоступен; установка отложена. Запустите Docker и повторите resync')
+                continue
             available = installation["type"] == "remote" or bool(executable)
             if installation["type"] == "external-command" and installation.get("image") and executable:
                 available = self.runner([str(executable), "image", "inspect", installation["image"]]).ok
@@ -280,6 +288,11 @@ class McpManager:
                 if image := installation.get("image"):
                     pulled = self.runner([str(executable), "pull", image])
                     if not pulled.ok:
+                        if not self._docker_ready(executable):
+                            write_state(self.paths, 'mcp', identifier, Lifecycle.NOT_INSTALLED, revision=lock.revision,
+                                        reason_code='docker-unavailable', reason='Docker отключился во время загрузки образа')
+                            result.warning('mcp-install', f'{identifier}: Docker недоступен; установка отложена')
+                            continue
                         write_state(self.paths, "mcp", identifier, Lifecycle.ERROR, revision=lock.revision, reason=(pulled.stderr or pulled.stdout)[-2000:])
                         (result.error if item.get("required") else result.warning)("mcp-install", f"{identifier}: pinned image не установлен")
                         continue
@@ -359,8 +372,9 @@ class McpManager:
             activation_enabled = access_enabled and self.is_enabled(item, project)
             installation = item["installation"]
             executable = self.executable(item)
+            docker_unavailable = activation_enabled and bool(installation.get('image')) and not self._docker_ready(executable)
             available = bool(installation.get("endpoint")) if installation["type"] == "remote" else bool(executable)
-            if activation_enabled and installation["type"] == "external-command" and installation.get("image") and executable:
+            if activation_enabled and not docker_unavailable and installation["type"] == "external-command" and installation.get("image") and executable:
                 available = self.runner([str(executable), "image", "inspect", installation["image"]]).ok
             status = state.get("status", Lifecycle.NOT_INSTALLED.value)
             if not access_enabled:
@@ -373,6 +387,9 @@ class McpManager:
                 status = Lifecycle.NOT_INSTALLED.value
             if activation_enabled and state.get("revision") and state.get("revision") != lock.revision:
                 status = Lifecycle.OUTDATED.value
+            if docker_unavailable:
+                available = False
+                status = 'RUNTIME_UNAVAILABLE'
             corporate_metadata = {
                 key: item[key]
                 for key in (
@@ -406,6 +423,9 @@ class McpManager:
             for item, _ in self.desired(project, access_profile=access_profile)
         }
         for state in self.list(project, access_profile=access_profile):
+            if state['status'] == 'RUNTIME_UNAVAILABLE':
+                result.warning('mcp-doctor', f"{state['id']}: Docker недоступен; запустите Docker и повторите resync")
+                continue
             desired = desired_by_id.get(state["id"])
             if desired and self.is_enabled(desired, project):
                 missing = [
