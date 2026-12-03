@@ -9,8 +9,10 @@ from types import SimpleNamespace
 import pytest
 
 import agent_engineering_kit.cli as cli_module
+import agent_engineering_kit.clients as clients_module
 from agent_engineering_kit.cli import _parser, run
 from agent_engineering_kit.io import load_yaml
+from agent_engineering_kit.process import CommandResult
 from agent_engineering_kit.resync import ResyncReport
 from conftest import write_yaml
 
@@ -71,6 +73,30 @@ def test_available_does_not_require_scope() -> None:
     args = _parser().parse_args(["skills", "available"])
 
     assert args.skills_command == "available"
+
+
+def test_mcp_oauth_login_reauthenticates_codex_with_declared_gitlab_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_data: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    monkeypatch.setattr(clients_module.shutil, "which", lambda executable: "/usr/bin/codex" if executable == "codex" else None)
+
+    def fake_run_command(args: list[str], **_kwargs: object) -> CommandResult:
+        calls.append(tuple(args))
+        return CommandResult(tuple(args), 0, "", "")
+
+    monkeypatch.setattr(cli_module, "run_command", fake_run_command)
+
+    assert run(["mcp", "oauth", "login", "gitlab", "--client", "codex"]) == 0
+
+    assert calls == [
+        ("/usr/bin/codex", "mcp", "logout", "agent-kit-gitlab"),
+        ("/usr/bin/codex", "mcp", "login", "agent-kit-gitlab", "--scopes", "mcp,read_api"),
+    ]
+    assert '"status": "AUTHENTICATED"' in capsys.readouterr().out
 
 
 def test_skill_add_copies_bundle_into_current_kit(isolated_data, monkeypatch, capsys):
