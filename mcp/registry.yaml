@@ -146,7 +146,6 @@ servers:
       type: remote
       endpoint: https://gitlab.com/api/v4/mcp
       authentication: oauth
-      oauth_scopes: [mcp, read_api]
     state: native
     policy: configurable
 

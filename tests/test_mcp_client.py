@@ -40,7 +40,6 @@ def test_gitlab_connection_plan_limits_toolsets_and_uses_oauth_storage(tmp_path:
     }
     assert plan["authentication"] == "oauth"
     assert plan["oauth_storage"] == str(client.paths.data / "auth/mcp/gitlab.json")
-    assert plan["oauth_scope"] == "mcp read_api"
 
 
 def test_dedicated_reader_respects_explicit_local_mcp_block(tmp_path: Path) -> None:
