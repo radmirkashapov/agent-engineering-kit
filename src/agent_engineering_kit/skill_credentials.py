@@ -80,7 +80,14 @@ class Credentials:
 
     def import_file(self, source: Path) -> Path:
         try:
-            values = parse_credentials(source.read_text(encoding="utf-8"), allowed=None)
+            text = source.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            raise AgentKitError("Не удалось прочитать файл credentials skills") from None
+        return self.import_text(text)
+
+    def import_text(self, text: str) -> Path:
+        values = parse_credentials(text, allowed=None)
+        try:
             with managed_directory(self.home, self.path.parent, create=True, private=True) as directory:
                 McpCredentialStore._atomic_write(
                     self.path, "".join(f"{name}={value}\n" for name, value in sorted(values.items())), directory,

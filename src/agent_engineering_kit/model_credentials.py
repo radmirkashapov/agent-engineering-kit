@@ -33,13 +33,19 @@ class ModelCredentialStore(McpCredentialStore):
         ]
 
     def import_file(self, source: Path, providers: Iterable[dict[str, Any]]) -> Path:
-        target = super().import_file(source, self._providers(providers))
+        return super().import_file(source, providers)
+
+    def import_text(self, text: str, providers: Iterable[dict[str, Any]]) -> Path:
+        previous_names = set(self.load())
+        target = super().import_text(text, self._providers(providers))
         # OpenCode умеет читать ключ из отдельного файла, а Codex — получать его
         # через auth.command. Файлы значений нужны только OpenCode и остаются
         # внутри приватного runtime-каталога.
         values = self.load()
         try:
             with managed_directory(self.paths.data, self.value_directory, create=True, private=True) as directory:
+                for name in sorted(previous_names - values.keys()):
+                    directory.unlink(name)
                 for name, value in values.items():
                     self._atomic_write(self.value_directory / name, value, directory)
         except OSError:

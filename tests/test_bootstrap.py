@@ -122,7 +122,7 @@ def test_posix_installer_switches_registered_checkout(tmp_path: Path) -> None:
     assert (data / "state/repository-path").read_text(encoding="utf-8").strip() == str(checkouts[1])
 
 
-def test_posix_installer_imports_present_private_env_files_before_model_sync(tmp_path: Path) -> None:
+def test_posix_installer_syncs_all_repository_env_files_before_model_sync(tmp_path: Path) -> None:
     checkout = tmp_path / "checkout"
     bootstrap = checkout / "bootstrap"
     bootstrap.mkdir(parents=True)
@@ -145,7 +145,33 @@ def test_posix_installer_imports_present_private_env_files_before_model_sync(tmp
 
     calls = log.read_text(encoding="utf-8")
     assert completed.returncode == 0, completed.stderr
-    assert "mcp creds import --from" in calls
-    assert "models creds import --from" in calls
-    assert calls.index("mcp creds import --from") < calls.index("models sync")
-    assert calls.index("models creds import --from") < calls.index("models sync")
+    assert f"agent_engineering_kit.repository_env {checkout}" in calls
+    assert calls.index("agent_engineering_kit.repository_env") < calls.index("models sync")
+
+
+def test_posix_installer_stops_when_env_sync_fails(tmp_path: Path) -> None:
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    executable = fake_bin / "python3"
+    executable.write_text(
+        '#!/bin/sh\ncase "$*" in *agent_engineering_kit.repository_env*) exit 7;; esac\nexit 0\n',
+        encoding="utf-8",
+    )
+    executable.chmod(0o700)
+    result = subprocess.run(
+        ["sh", "bootstrap/install.sh"], cwd=REPOSITORY,
+        env={**os.environ, "AGENT_KIT_DATA_HOME": str(tmp_path / "data"),
+             "PATH": f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}"},
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 7
+    assert "agent-kit установлен" not in result.stdout
+
+
+def test_windows_installer_guards_env_sync_failure_before_client_sync() -> None:
+    script = (REPOSITORY / "bootstrap/install.ps1").read_text(encoding="utf-8")
+    position = script.index("python -m agent_engineering_kit.repository_env $Repository")
+    guard = script.index('throw "Не удалось синхронизировать env-файлы Kit"', position)
+    assert position < guard < script.index("python -m agent_engineering_kit.cli models sync")
+    wrapper = (REPOSITORY / "bootstrap/resync.ps1").read_text(encoding="utf-8")
+    assert "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }" in wrapper

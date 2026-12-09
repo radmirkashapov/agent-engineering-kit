@@ -23,6 +23,7 @@
 # Создать private env-файлы до bootstrap. Они уже исключены из Git.
 cp mcp-creds.example.env mcp-creds.env
 cp model-creds.example.env model-creds.env
+cp skills-creds.example.env skills-creds.env
 # Необязательно: локальные переключатели и выбор компонентов.
 cp kit-settings.example.env kit-settings.env
 
@@ -30,9 +31,10 @@ cp kit-settings.example.env kit-settings.env
 # а также ключи provider моделей. Пустые строки допустимы.
 $EDITOR mcp-creds.env
 $EDITOR model-creds.env
+$EDITOR skills-creds.env
 $EDITOR kit-settings.env
 
-# Bootstrap импортирует оба файла в private vault и применяет разрешённые MCP.
+# Bootstrap импортирует credentials-файлы и применяет заполненные настройки.
 # Docker Desktop/Engine нужен для GitHub, SonarQube и выбранного Docker MCP Toolkit.
 # Перед их включением запустите Docker и проверьте `docker version`.
 ./bootstrap/install.sh
@@ -54,9 +56,11 @@ agent-kit help
 # Создать private env-файлы до bootstrap и заполнить только нужные значения.
 Copy-Item mcp-creds.example.env mcp-creds.env
 Copy-Item model-creds.example.env model-creds.env
+Copy-Item skills-creds.example.env skills-creds.env
 Copy-Item kit-settings.example.env kit-settings.env
 notepad mcp-creds.env
 notepad model-creds.env
+notepad skills-creds.env
 notepad kit-settings.env
 
 # Docker Desktop должен быть запущен, если включаются Docker MCP.
@@ -69,11 +73,9 @@ agent-kit doctor
 agent-kit help
 ```
 
-Не добавляйте `mcp-creds.env` и `model-creds.env` в Git, не передавайте их в чат и не помещайте literal secrets в YAML. Если env-файлы создаются после установки, импортируйте их вручную и повторите reconciliation:
+Не добавляйте `mcp-creds.env`, `model-creds.env` и `skills-creds.env` в Git, не передавайте их в чат и не помещайте literal secrets в YAML. Bootstrap и каждый `resync` перечитывают штатные env-файлы из канонического checkout Kit. После создания или редактирования файлов достаточно:
 
 ```bash
-agent-kit mcp creds import --from ./mcp-creds.env
-agent-kit models creds import --from ./model-creds.env
 agent-kit resync --no-update
 ```
 
@@ -86,6 +88,8 @@ agent-kit config explain .
 ```
 
 Kit не заменяет Git, Pull Request, CI или выбранный AI-клиент. Он формирует согласованную конфигурацию, а разработка, commit, push и PR выполняются штатными средствами Git и платформы репозитория.
+
+Обновляются `mcp-creds.env`, `model-creds.env`, `skills-creds.env`, профили `skills-creds.<profile>.env` и `kit-settings.env`. Отсутствующий source сохраняет текущие credentials; присутствующий файл заменяет соответствующее хранилище целиком. Старый `.env` используется только как MCP fallback при отсутствии `mcp-creds.env`. Примеры не импортируются. Список источников, ограничения и восстановление описаны в [руководстве синхронизации env](docs/runbooks/repository-env-sync.md).
 
 ## Локальные настройки kit-settings.env
 
@@ -731,7 +735,7 @@ agent-kit mcp oauth login gitlab
 
 Команда сначала синхронизирует managed MCP-конфигурации, затем сбрасывает прежнюю сессию и запускает native OAuth во всех доступных CLI-клиентах: Codex сохраняет `scopes = ["mcp", "read_api"]` и получает `mcp,read_api` после каждого перезапуска, а OpenCode использует scope из managed MCP config. Ограничьте запуск конкретным клиентом через `--client codex` или `--client opencode`; повторяйте параметр для нескольких клиентов. Kit не принимает произвольные scopes, не читает и не переносит токены. Для Claude Code, Claude Desktop и Cline завершите OAuth в самом клиенте: их текущие конфигурационные контракты Kit не позволяют зафиксировать произвольный OAuth scope. Для stdio MCP проверьте учётные данные через `agent-kit mcp creds status`, обновите файл импорта и перезапустите клиент. Встроенный Context7 запускается через stdio с необязательным `CONTEXT7_API_KEY`, который launcher передаёт дочернему процессу.
 
-После ротации токена повторите `agent-kit mcp creds import --from ./mcp-creds.env` со всеми учётными данными, которые должны остаться в хранилище. Импорт целиком заменяет содержимое хранилища. Новый токен применяется при следующем запуске MCP. После изменения определения или команды запуска уже включённого MCP явно выполните `agent-kit resync --no-update`. Команда `agent-kit mcp creds clear --yes` очищает локальное хранилище учётных данных Kit. Клиенты и Docker Desktop управляют своими OAuth-сессиями отдельно. После настройки запустите `agent-kit security scan`.
+После ротации токена обновите `mcp-creds.env` в checkout Kit и выполните `agent-kit resync --no-update`, либо явно импортируйте произвольный файл командой `agent-kit mcp creds import --from <file>`. Укажите все учётные данные, которые должны остаться: импорт целиком заменяет хранилище. Новый токен применяется при следующем запуске MCP. Команда `agent-kit mcp creds clear --yes` очищает локальное хранилище учётных данных Kit; следующий resync вновь импортирует существующий source. Клиенты и Docker Desktop управляют своими OAuth-сессиями отдельно. После настройки запустите `agent-kit security scan`.
 
 Для диагностики и ручных клиентов команда `agent-kit mcp launch-command <id>` печатает JSON с абсолютным `command` и списком `args`: для MCP с credential-переменными создаёт контракт launcher, для остальных возвращает прямую команду. Она работает без установленных Codex и Claude Code; нужны включённый stdio MCP и его установленный executable. Если executable отсутствует, выполните `agent-kit resync --no-update`. Учитывается текущий профиль доступа: сервер, запрещённый профилем, зарегистрировать этой командой нельзя. Для Claude Desktop запись по-прежнему добавляется вручную.
 
@@ -930,7 +934,7 @@ agent-kit models sync
 
 ### Локальные ключи моделей и MCP
 
-Скопируйте `model-creds.example.env` в `model-creds.env`, а `mcp-creds.example.env` — в `mcp-creds.env`, заполните их и не добавляйте эти файлы в Git. При `./bootstrap/install.sh` оба файла автоматически импортируются до синхронизации клиентов; вручную это делается так:
+Скопируйте `model-creds.example.env` в `model-creds.env`, а `mcp-creds.example.env` — в `mcp-creds.env`, заполните их и не добавляйте эти файлы в Git. Bootstrap на POSIX/Windows и каждый resync импортируют оба файла до синхронизации клиентов; вручную это делается так:
 
 ```bash
 agent-kit models creds import --from model-creds.env

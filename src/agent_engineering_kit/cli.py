@@ -530,6 +530,8 @@ def _print_resync_report(report: ResyncReport) -> None:
     outcome = "Resync завершён с ограничениями" if report.incomplete or getattr(report, 'warnings', []) else "Resync завершён"
     print(f"{outcome}: revision {report.revision}; changed={str(report.changed).lower()}")
     print(f"Skills: {len(report.skills)}; MCP: {len(report.mcp)}; clients: {len(report.clients)}")
+    for name in getattr(report, "env_imports", []) or []:
+        print(f"Env imported: {name}")
     for limitation in report.incomplete:
         print(f"CONFIG_REQUIRED: {limitation}")
     for warning in getattr(report, 'warnings', []):
