@@ -421,6 +421,35 @@ def test_resync_stops_before_consumers_on_env_import_error(monkeypatch, resync_e
     assert "mcp" not in env.calls and "clients" not in env.calls
 
 
+@pytest.mark.parametrize("scanner_passes", [True, False])
+def test_first_resync_installs_security_before_requiring_gitleaks(monkeypatch, resync_environment, scanner_passes):
+    env = resync_environment
+
+    def validate(_repo, _paths, target="all", **kwargs):
+        result = ValidationResult()
+        if target == "all":
+            assert kwargs == {"include_local": False, "require_gitleaks": False}
+            assert "security-install" not in env.calls
+        else:
+            assert target == "git-hygiene"
+            assert kwargs == {"include_local": False}
+            assert "security-install" in env.calls
+            env.calls.append("gitleaks-scan")
+            if not scanner_passes:
+                result.error("git-hygiene", "scanner missing or scan failed")
+        return result
+
+    monkeypatch.setattr(resync_module, "validate", validate)
+    monkeypatch.setattr(resync_module, "sync_client_models", lambda *_: None)
+    if scanner_passes:
+        resync(env.repository, env.paths, update_kit=False)
+        assert env.calls.index("gitleaks-scan") < env.calls.index("external-skills")
+    else:
+        with pytest.raises(AgentKitError, match="repository security validation"):
+            resync(env.repository, env.paths, update_kit=False)
+        assert "external-skills" not in env.calls and "clients" not in env.calls
+
+
 def test_resync_registers_client_models_after_client_adapters(monkeypatch, resync_environment) -> None:
     env = resync_environment
     monkeypatch.setattr(

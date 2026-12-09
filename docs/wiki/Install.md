@@ -2,6 +2,10 @@
 
 Устанавливайте Kit из полного Git checkout. ZIP-архив не содержит Git metadata, нужных для обновления и проверки ревизии.
 
+Перед bootstrap вручную установите Python 3.10+ с pip, Git, Go (CI использует 1.25.x), uv, Node.js LTS с npm/npx. Docker нужен для выбранных Docker MCP. Проверьте доступность команд в новой сессии терминала. Версии security scanners ставит сам Kit в machine-local installations; глобальный Gitleaks не заменяет managed binary. Команды проверки и ссылки на установку — в [быстром старте README](https://github.com/radmirkashapov/agent-engineering-kit/blob/main/README.md#что-установить-вручную).
+
+Для полного штатного security baseline на Windows используйте WSL2: обязательный Bumblebee в каталоге Kit поддерживает только Linux/macOS. Нативный PowerShell bootstrap не означает готовность всего набора сканеров на Windows. Зависимости и checkout для WSL устанавливайте внутри Linux-дистрибутива.
+
 ## Установка
 
 ```bash

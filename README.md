@@ -16,6 +16,49 @@
 
 ## Быстрый старт
 
+### Что установить вручную
+
+До запуска bootstrap установите инструменты ниже и убедитесь, что они доступны в `PATH` новой сессии терминала.
+
+| Зависимость | Для чего нужна | Установка |
+|---|---|---|
+| Python 3.10+ и pip | CLI Kit и установка пакета | [Python](https://www.python.org/downloads/) |
+| Git | Checkout Kit, внешние пакеты, обновления | [Git](https://git-scm.com/downloads) |
+| Go | Сборка закреплённых Gitleaks и Bumblebee; в CI используется Go 1.25.x | [Go](https://go.dev/doc/install) |
+| uv | Изолированная установка Python security tools и запуск uv/uvx MCP | [uv](https://docs.astral.sh/uv/getting-started/installation/) |
+| Node.js LTS, npm и npx | MCP с установкой/запуском через npm/npx | [Node.js](https://nodejs.org/en/download) |
+| Docker Desktop/Engine, если включены Docker MCP | GitHub, SonarQube и Docker MCP Toolkit | [Docker](https://docs.docker.com/get-started/get-docker/) |
+
+Gitleaks, SkillEvaluator, SkillSpector, Semgrep и поддерживаемый платформой Bumblebee вручную не устанавливайте: `resync` / `agent-kit security install` ставят закреплённые версии в private installations Kit. Глобальный Gitleaks из `PATH` не заменяет managed binary. Для Python security tools каталог запрашивает Python 3.13; `uv` может загрузить его автоматически — [управление Python](https://docs.astral.sh/uv/guides/install-python/).
+
+Нужен сетевой доступ к Git-источникам, PyPI, npm и Go module/toolchain downloads либо настроенным корпоративным зеркалам. Bootstrap не устанавливает перечисленные системные зависимости и не меняет системный `PATH`.
+
+Проверка Linux/macOS:
+
+```bash
+python3 --version
+python3 -m pip --version
+git --version
+go version
+uv --version
+node --version
+npm --version
+npx --version
+```
+
+Проверка Windows PowerShell:
+
+```powershell
+python --version
+python -m pip --version
+git --version
+go version
+uv --version
+node --version
+npm --version
+npx --version
+```
+
 ### Linux и macOS
 
 ```bash
@@ -51,6 +94,10 @@ agent-kit help
 ### Windows PowerShell
 
 `bootstrap/install.sh` не запускается нативно в Windows. Для обычного Windows PowerShell используйте PowerShell-скрипт из корня полного Git checkout; Bash-вариант допустим только в WSL или Git Bash.
+
+Для полного штатного security baseline на Windows используйте WSL2 и Linux-инструкцию выше: обязательный Bumblebee в `catalog/security.yaml` не поддерживает native Windows. Нативный PowerShell bootstrap остаётся доступен, но полный resync с неизменённым каталогом остановится на этом ограничении. Установка Go или Gitleaks не делает Bumblebee поддерживаемым. Git Bash также не превращает Windows-процесс в Linux.
+
+В WSL установите зависимости внутри дистрибутива и используйте отдельный Linux checkout. Нативные Windows Python/Go из `PATH` не заменяют Linux-инструменты. PowerShell-скрипты Kit сохраняются в UTF‑8 с BOM для корректной кириллицы в Windows PowerShell 5.1; изменение console code page не заменяет правильную кодировку исходника.
 
 ```powershell
 # Создать private env-файлы до bootstrap и заполнить только нужные значения.
