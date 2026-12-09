@@ -20,6 +20,12 @@ clients/**/generated/
 mcp-creds.env
 mcp-creds.*.env
 !mcp-creds.example.env
+skills.env
+skills.*.env
+skills-creds.env
+skills-creds.*.env
+!skills-creds.example.env
+skiils-creds.env
 secrets/
 *.token
 *.secret

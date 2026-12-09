@@ -12,6 +12,8 @@ agent-kit skills status
 
 ## MCP сообщает AUTH_REQUIRED
 
+Если Python-скрипту skill не хватает credentials, используйте `agent-kit skills creds status` и импортируйте `skills-creds.env` через `agent-kit skills creds import --from <file>`. Для именованного профиля одинаково укажите `--profile` при импорте и `profile=` в helper. Непустой env имеет приоритет перед файлом. При ошибке прав на POSIX требуются `0700` для `~/.agent-kit` и `0600` для `skills.env`/`skills.<profile>.env`. `ModuleNotFoundError: agent_engineering_kit` означает, что пакет Kit нужно установить в используемый Python/virtualenv. Подробнее — [credentials skills](https://github.com/radmirkashapov/agent-engineering-kit/blob/main/docs/runbooks/skill-credentials.md).
+
 Для stdio проверьте `agent-kit mcp creds status`, импортируйте нужные значения через `agent-kit mcp creds import --from <env-file>` и перезапустите клиент. В smoke-проверке отсутствовали токены GitHub, Sentry и SonarQube; `SENTRY_HOST` необязателен. Для удалённого MCP завершите OAuth в том же клиенте и профиле, где запрашиваете инструмент. Очистка локального хранилища не удаляет OAuth-состояние клиента или Docker Desktop.
 
 Для GitLab с обновлённым `read_api` scope выполните `agent-kit mcp oauth login gitlab`. Команда сначала обновляет managed MCP-конфигурации: для Codex сохраняет `scopes = ["mcp", "read_api"]`, для OpenCode — `oauth.scope = "mcp read_api"`; затем переавторизует доступные Codex и OpenCode. Это сохраняет запрошенный scope после перезапуска. `--client codex` или `--client opencode` выбирает один клиент. Если клиент не найден в `PATH` либо не имеет native OAuth CLI, завершите вход через его интерфейс. `agent-kit mcp creds clear --yes` не сбрасывает OAuth-состояние remote MCP.

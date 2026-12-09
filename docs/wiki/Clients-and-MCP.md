@@ -27,6 +27,8 @@ Docker MCP Toolkit — опциональный runtime для поддержи�
 
 ## Credentials и OAuth
 
+Credentials скриптов skills хранятся отдельно от MCP: `agent-kit skills creds import --from ./skills-creds.env` создаёт общий `~/.agent-kit/skills.env`. Скрипт запускается обычным Python и может использовать `agent_engineering_kit.skill_credentials.get("GITLAB_TOKEN")`: сначала env, затем файл. Имена произвольные, требования объявляются в `requires.credentials`. Профили выбираются через `--profile`, импорт заменяет профиль целиком. Формат и Python-helper описаны в [руководстве](https://github.com/radmirkashapov/agent-engineering-kit/blob/main/docs/runbooks/skill-credentials.md). Любой процесс с доступом под тем же OS-пользователем может читать общий файл; права файла не изолируют skills друг от друга.
+
 Для stdio MCP скопируйте пример env-файла и импортируйте значения в machine-local vault:
 
 ```bash

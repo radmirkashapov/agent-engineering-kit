@@ -27,6 +27,7 @@ LOCAL_ONLY_PATTERNS = (
 )
 SECRET_PATTERNS = (".env", ".env.*", "secrets/**", "*.token", "*.secret", "*.pem", "*.key")
 MCP_CREDENTIAL_PATTERNS = ("mcp-creds.env", "mcp-creds.*.env")
+SKILL_CREDENTIAL_PATTERNS = ("skills.env", "skills.*.env", "skills-creds.env", "skills-creds.*.env", "skiils-creds.env")
 STAGED_SECRET = re.compile(r"(?i)^\+.*(token|secret|password|api[_-]?key)\s*[:=]\s*['\"]?[A-Za-z0-9_./+=-]{16,}")
 
 
@@ -67,6 +68,8 @@ def validate_git_hygiene(repository: Path, paths: KitPaths | None = None, *, req
         basename = Path(path).name
         if _matches(basename, MCP_CREDENTIAL_PATTERNS) and basename != "mcp-creds.example.env":
             result.error("git-hygiene", f"Потенциальный secret tracked/staged: {path}")
+        if _matches(basename, SKILL_CREDENTIAL_PATTERNS) and basename != "skills-creds.example.env":
+            result.error("git-hygiene", f"Потенциальный secret tracked/staged: {path}")
         if _matches(path, SECRET_PATTERNS) and path != ".env.example":
             result.error("git-hygiene", f"Потенциальный secret tracked/staged: {path}")
         if path.startswith(forbidden_external_roots):
@@ -79,6 +82,10 @@ def validate_git_hygiene(repository: Path, paths: KitPaths | None = None, *, req
         "clients/codex/generated/probe",
         "mcp-creds.env",
         "mcp-creds.work.env",
+        "skills.env",
+        "skills.work.env",
+        "skills-creds.env",
+        "skiils-creds.env",
     )
     for path in checks:
         code, _ = _git(repository, "check-ignore", "-q", path)

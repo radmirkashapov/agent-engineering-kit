@@ -11,7 +11,20 @@
     "policy": { "enum": ["configurable", "enforced"] },
     "requires": {
       "type": "object", "required": ["model_capabilities"], "additionalProperties": false,
-      "properties": { "model_capabilities": { "type": "array", "uniqueItems": true, "items": { "type": "string" } } }
+      "properties": {
+        "model_capabilities": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "credentials": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "additionalProperties": {
+            "type": "object", "required": ["description", "required"], "additionalProperties": false,
+            "properties": {
+              "description": { "type": "string", "minLength": 1 },
+              "required": { "type": "boolean" }
+            }
+          }
+        }
+      }
     },
     "model": {
       "type": "object", "additionalProperties": false,
