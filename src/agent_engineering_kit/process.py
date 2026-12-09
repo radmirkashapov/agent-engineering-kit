@@ -20,7 +20,8 @@ class CommandResult:
         return self.returncode == 0
 
 
-def run_command(args: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None) -> CommandResult:
+def run_command(args: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None,
+                encoding: str | None = None) -> CommandResult:
     effective_env = dict(os.environ)
     if env:
         effective_env.update(env)
@@ -33,6 +34,7 @@ def run_command(args: list[str], *, cwd: Path | None = None, env: dict[str, str]
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             check=False,
+            **({"encoding": encoding} if encoding is not None else {}),
         )
     except OSError as error:
         return CommandResult(tuple(args), 127, "", str(error))

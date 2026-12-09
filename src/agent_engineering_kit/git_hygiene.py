@@ -91,7 +91,11 @@ def validate_git_hygiene(repository: Path, paths: KitPaths | None = None, *, req
         code, _ = _git(repository, "check-ignore", "-q", path)
         if code != 0:
             result.error("git-hygiene", f"Defensive ignore не покрывает: {path}")
-    gitleaks = paths.installations / "security" / "gitleaks" / "bin" / "gitleaks" if paths else None
+    # Share the installer's platform-aware resolver (gitleaks.exe on Windows).
+    from .security_tools import SecurityToolManager
+    gitleaks = SecurityToolManager(repository, paths).executable(
+        {"id": "gitleaks", "command": "gitleaks"},
+    ) if paths else None
     if gitleaks and gitleaks.is_file():
         scan = subprocess.run([str(gitleaks), "git", str(repository), "--redact", "--no-banner"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         if scan.returncode != 0:
@@ -100,7 +104,8 @@ def validate_git_hygiene(repository: Path, paths: KitPaths | None = None, *, req
         if staged_scan.returncode != 0:
             result.error("git-hygiene", "Managed Gitleaks обнаружил secret в staged patch")
     elif paths:
-        message = "Managed Gitleaks не установлен; выполнены filename и staged regex checks"
+        message = ("Managed Gitleaks не установлен; выполнены filename и staged regex checks. "
+                   "Запустите agent-kit security install (требуются Go и uv в PATH)")
         (result.error if require_gitleaks else result.warning)("git-hygiene", message)
     if result.ok:
         result.info("git-hygiene", "Tracked/staged файлы и defensive .gitignore безопасны")

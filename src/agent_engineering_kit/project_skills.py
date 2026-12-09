@@ -162,7 +162,7 @@ class ProjectSkillRepositoryManager:
         self.paths = paths
         self.project = project
         self.runner = runner
-        self.validator = validator or SecurityToolManager(repository, paths, runner=runner).validate_skill
+        self.validator = validator or SecurityToolManager(repository, paths, runner=runner, project_id=project.identifier).validate_skill
 
     @property
     def root(self) -> Path:

@@ -10,6 +10,12 @@ import subprocess
 REPOSITORY = Path(__file__).resolve().parents[1]
 
 
+def test_powershell_scripts_have_utf8_bom_for_windows_powershell_51() -> None:
+    for path in (REPOSITORY / "bootstrap").glob("*.ps1"):
+        assert path.read_bytes().startswith(b"\xef\xbb\xbf"), path.name
+        assert path.read_text(encoding="utf-8-sig").startswith('$ErrorActionPreference = "Stop"')
+
+
 def test_posix_installer_registers_the_checkout_as_canonical_repository(tmp_path: Path) -> None:
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()

@@ -102,17 +102,24 @@ def resync(
     # Переносимая база проверяется до machine-local inputs. Project skills
     # активируются ниже до проверки overrides, чтобы их ID были известны при
     # первой настройке проекта.
-    repository_validation = validate(repository, paths, "all", include_local=False)
+    # Static checks still run before installation. A clean machine cannot yet
+    # require the scanner that this operation is about to install.
+    repository_validation = validate(repository, paths, "all", include_local=False,
+                                     require_gitleaks=False if install_security else None)
     if not repository_validation.ok:
         messages = "; ".join(item.message for item in repository_validation.diagnostics if item.severity == "ERROR")
         raise AgentKitError(f"Resync остановлен repository validation: {messages}")
     env_imports = sync_repository_env(repository, paths, project=project)
-    security_manager = SecurityToolManager(repository, paths)
+    security_manager = SecurityToolManager(repository, paths, project_id=project.identifier if project else None)
     if install_security:
         security_result = security_manager.install(force=force)
         if not security_result.ok:
             messages = "; ".join(item.message for item in security_result.diagnostics if item.severity == "ERROR")
             raise AgentKitError(f"Resync остановлен security installation: {messages}")
+        scanned = validate(repository, paths, "git-hygiene", include_local=False)
+        if not scanned.ok:
+            messages = "; ".join(item.message for item in scanned.diagnostics if item.severity == "ERROR")
+            raise AgentKitError(f"Resync остановлен repository security validation: {messages}")
     security_state = security_manager.status()
 
     project_status = ProjectSkillRepositoryManager(repository, paths, project).resync() if project else None

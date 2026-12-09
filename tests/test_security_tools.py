@@ -2,12 +2,109 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from agent_engineering_kit.paths import KitPaths
 from agent_engineering_kit.process import CommandResult
 from agent_engineering_kit.component_state import Lifecycle, write_state
 from agent_engineering_kit.security_tools import SecurityToolManager, _sha256
+
+
+def test_windows_bumblebee_default_disabled_never_probes_or_installs_wsl(tmp_path, monkeypatch):
+    import agent_engineering_kit.security_tools as module
+    calls = []
+    manager, _ = _scan_manager(tmp_path, lambda args, **_: calls.append(args))
+    desired = [pair for pair in manager.desired() if pair[0]["id"] == "bumblebee"]
+    monkeypatch.setattr(manager, "desired", lambda: desired)
+    monkeypatch.setattr(module.platform, "system", lambda: "Windows")
+    assert manager.install().ok
+    assert calls == []
+    assert manager.status()[0]["status"] == "DISABLED"
+    assert manager.doctor().ok
+
+
+@pytest.mark.parametrize("scanner_code", [0, 1])
+def test_disabled_inventory_preserves_other_scans_and_reports_skipped(tmp_path, scanner_code):
+    calls = []
+
+    def runner(args, **kwargs):
+        calls.append(args)
+        return CommandResult(tuple(args), scanner_code, "", "")
+
+    manager, _ = _scan_manager(tmp_path, runner)
+    (manager.repository / "kit-settings.env").write_text("KIT_BUMBLEBEE_ENABLED=false\n")
+    target, skill = tmp_path / "project", tmp_path / "skill"
+    target.mkdir()
+    skill.mkdir()
+    ok, report = manager.scan(target, skill_roots=[skill])
+    assert ok is (scanner_code == 0)
+    assert report["status"] == ("PASS" if scanner_code == 0 else "FAIL")
+    assert report["checks"][0]["status"] == "SKIPPED"
+    assert [Path(args[0]).name for args in calls] == ["skillspector"]
+    ok, report = manager.scan(target, skill_roots=[])
+    assert ok and report["status"] == "SKIPPED"
+
+
+def test_windows_opt_in_fails_helpfully_when_wsl_is_not_installed(tmp_path, monkeypatch):
+    import agent_engineering_kit.security_tools as module
+    calls = []
+    manager, _ = _scan_manager(tmp_path, lambda args, **_: calls.append(args))
+    desired = [pair for pair in manager.desired() if pair[0]["id"] == "bumblebee"]
+    monkeypatch.setattr(manager, "desired", lambda: desired)
+    monkeypatch.setattr(module.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(module.shutil, "which", lambda _: None)
+    (manager.repository / "kit-settings.env").write_text("KIT_BUMBLEBEE_ENABLED=true\n")
+    result = manager.install()
+    assert not result.ok and "WSL2" in " ".join(d.message for d in result.diagnostics)
+    assert calls == []
+
+
+def test_windows_opt_in_installs_verifies_and_scans_via_existing_wsl2(tmp_path, monkeypatch):
+    import agent_engineering_kit.security_tools as module
+    calls = []
+
+    def runner(args, **kwargs):
+        calls.append(args)
+        if Path(args[0]).name == "skillspector":
+            return CommandResult(tuple(args), 0, "1.0.0", "")
+        assert args[:2] == ["wsl.exe", "--exec"]
+        inner = args[2:]
+        output = ""
+        if inner == ["uname", "-r"]:
+            output = "6.6-microsoft-standard-WSL2\n"
+        elif inner == ["go", "version"]:
+            output = "go version go1.25.0 linux/amd64\n"
+        elif inner[:3] == ["wslpath", "-a", "-u"]:
+            output = "/mapped" + inner[3] + "\n"
+        elif inner[0] == "env":
+            assert inner[1].startswith("GOBIN=/mapped")
+            assert inner[2:4] == ["go", "install"]
+            binary = manager.tool_root("bumblebee") / "bin/bumblebee"
+            binary.write_bytes(b"verified-linux-binary")
+        elif inner[:3] == ["go", "version", "-m"]:
+            output = "mod example.invalid/bumblebee 1.0.0 h1:fixture\n"
+        else:
+            assert inner[0].endswith("/bin/bumblebee")
+            assert inner[1:5] == ["scan", "--profile", "project", "--root"]
+            assert inner[-1].startswith("/mapped")
+        return CommandResult(tuple(args), 0, output, "")
+
+    manager, _ = _scan_manager(tmp_path / "directory with spaces", runner)
+    desired = manager.desired()
+    desired[0][0]["installation"] = {"type": "go-install", "module": "example.invalid/bumblebee@{version}"}
+    monkeypatch.setattr(manager, "desired", lambda: desired)
+    monkeypatch.setattr(module.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(module.shutil, "which", lambda _: "wsl.exe")
+    (manager.repository / "kit-settings.env").write_text("KIT_BUMBLEBEE_ENABLED=true\n")
+    assert manager.install().ok
+    assert manager.status()[0]["status"] == "ACTIVE"
+    target = tmp_path / "project with spaces"
+    target.mkdir()
+    ok, report = manager.scan(target, skill_roots=[])
+    assert ok and report["status"] == "PASS"
+    assert any("GOBIN=" in arg for args in calls for arg in args)
+    assert not any("--install" in args for args in calls)
 
 
 def _scan_manager(tmp_path: Path, runner) -> tuple[SecurityToolManager, Path]:
@@ -57,7 +154,8 @@ def _scan_manager(tmp_path: Path, runner) -> tuple[SecurityToolManager, Path]:
     return SecurityToolManager(repository, paths, runner=runner), data
 
 
-def test_security_scan_runs_bumblebee_and_offline_skillspector(tmp_path: Path) -> None:
+def test_security_scan_runs_bumblebee_and_offline_skillspector(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("agent_engineering_kit.security_tools.platform.system", lambda: "Linux")
     calls: list[list[str]] = []
 
     def runner(args, **kwargs):
@@ -86,7 +184,8 @@ def test_security_scan_runs_bumblebee_and_offline_skillspector(tmp_path: Path) -
     assert Path(report["report_path"]).is_relative_to(data / "state/reports/security")
 
 
-def test_security_scan_fails_when_either_scanner_fails(tmp_path: Path) -> None:
+def test_security_scan_fails_when_either_scanner_fails(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("agent_engineering_kit.security_tools.platform.system", lambda: "Linux")
     def runner(args, **kwargs):
         code = 1 if Path(args[0]).name == "skillspector" else 0
         return CommandResult(tuple(args), code, "", "unsafe" if code else "")

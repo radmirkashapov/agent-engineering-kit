@@ -1178,8 +1178,8 @@ def test_security_scan_cli_uses_project_and_effective_skills(
     calls: list[tuple[Path, list[Path]]] = []
 
     class FakeSecurityManager:
-        def __init__(self, repository: Path, paths) -> None:
-            pass
+        def __init__(self, repository: Path, paths, *, project_id=None) -> None:
+            assert project_id is None
 
         def scan(self, target: Path, *, skill_roots: list[Path]):
             calls.append((target, skill_roots))

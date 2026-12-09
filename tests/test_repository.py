@@ -83,6 +83,16 @@ def test_repository_passes_ci_validation(tmp_path: Path) -> None:
     assert result.ok, "\n".join(item.render() for item in result.diagnostics)
 
 
+def test_preinstall_validation_allows_missing_scanner_but_ci_still_requires_it(tmp_path: Path) -> None:
+    repository = Path(__file__).resolve().parents[1]
+    paths = KitPaths(repository, tmp_path, tmp_path / "runtime", tmp_path / "projects", tmp_path / "overrides")
+    preflight = validate(repository, paths, "git-hygiene", include_local=False, require_gitleaks=False)
+    assert preflight.ok
+    strict = validate(repository, paths, "git-hygiene", include_local=False)
+    assert not strict.ok
+    assert any("Managed Gitleaks не установлен" in item.message for item in strict.diagnostics)
+
+
 def test_mcp_credential_template_covers_registry_environment_references() -> None:
     repository = Path(__file__).resolve().parents[1]
     result = validate_mcp(repository)

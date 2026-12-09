@@ -17,6 +17,10 @@ from .io import atomic_write
 from .paths import KitPaths, ensure_runtime
 from .process import CommandResult, run_command
 from .result import ValidationResult
+from .errors import AgentKitError
+from .executables import managed_executable
+from .settings_env import read_settings
+from .wsl_bumblebee import WslBumblebee
 
 
 Runner = Callable[..., CommandResult]
@@ -31,10 +35,22 @@ def _sha256(path: Path) -> str:
 
 
 class SecurityToolManager:
-    def __init__(self, repository: Path, paths: KitPaths, *, runner: Runner = run_command) -> None:
+    def __init__(self, repository: Path, paths: KitPaths, *, runner: Runner = run_command,
+                 project_id: str | None = None) -> None:
         self.repository = repository
         self.paths = paths
         self.runner = runner
+        self.project_id = project_id
+
+    def enabled(self, item: dict[str, Any]) -> bool:
+        if item["id"] != "bumblebee":
+            return True
+        return read_settings(self.repository, self.paths.overrides, self.project_id).get(
+            "KIT_BUMBLEBEE_ENABLED", platform.system() != "Windows",
+        )
+
+    def _uses_wsl(self, item: dict[str, Any]) -> bool:
+        return item.get("id") == "bumblebee" and platform.system() == "Windows" and self.enabled(item)
 
     def desired(self) -> list[tuple[dict[str, Any], LockedComponent]]:
         return resolve_desired(self.repository, "security")
@@ -43,14 +59,11 @@ class SecurityToolManager:
         return self.paths.installations / "security" / identifier
 
     def executable(self, item: dict[str, Any]) -> Path | None:
-        root_candidate = self.tool_root(item["id"]) / "bin" / item["command"]
-        if platform.system() == "Windows":
-            windows_candidate = root_candidate.with_suffix(".exe")
-            if windows_candidate.is_file():
-                return windows_candidate
-        if root_candidate.is_file():
-            return root_candidate
-        return None
+        directory = self.tool_root(item["id"]) / "bin"
+        if self._uses_wsl(item):
+            binary = directory / item["command"]
+            return binary if binary.is_file() else None
+        return managed_executable(directory, item["command"])
 
     def status(self) -> list[dict[str, Any]]:
         values = []
@@ -58,9 +71,14 @@ class SecurityToolManager:
             state = read_state(self.paths, "security", item["id"])
             executable = self.executable(item)
             status = state.get("status", Lifecycle.NOT_INSTALLED.value)
-            if not executable:
+            enabled = self.enabled(item)
+            if not enabled:
+                status = Lifecycle.DISABLED.value
+            elif not executable:
                 status = Lifecycle.NOT_INSTALLED.value
             elif state.get("revision") != lock.revision:
+                status = Lifecycle.OUTDATED.value
+            elif state.get("runtime", "native") != ("wsl" if self._uses_wsl(item) else "native"):
                 status = Lifecycle.OUTDATED.value
             elif state.get("status") == Lifecycle.ACTIVE.value:
                 expected_digest = state.get("executable_sha256")
@@ -68,13 +86,21 @@ class SecurityToolManager:
                     status = Lifecycle.OUTDATED.value
                 elif _sha256(executable) != expected_digest:
                     status = Lifecycle.ERROR.value
-            values.append({**state, "id": item["id"], "required": item.get("required", False), "status": status, "executable": str(executable) if executable else None, "desired_revision": lock.revision})
+            values.append({**state, "id": item["id"], "required": item.get("required", False), "enabled": enabled, "status": status, "executable": str(executable) if executable else None, "desired_revision": lock.revision})
         return values
 
     def _verify_version(self, item: dict[str, Any], executable: Path, expected: str) -> tuple[bool, str]:
         """Проверить именно установленную версию, включая Go binaries без release ldflags."""
         if item["installation"]["type"] == "go-install":
-            completed = self.runner(["go", "version", "-m", str(executable)])
+            try:
+                command = (WslBumblebee(self.runner).version_command(executable) if self._uses_wsl(item)
+                           else ["go", "version", "-m", str(executable)])
+            except AgentKitError as error:
+                return False, str(error)
+            try:
+                completed = (WslBumblebee(self.runner).run(command) if self._uses_wsl(item) else self.runner(command))
+            except AgentKitError as error:
+                return False, str(error)
             output = completed.stdout + completed.stderr
             tokens = output.replace("\t", " ").split()
             return completed.ok and expected in tokens, output
@@ -89,15 +115,28 @@ class SecurityToolManager:
         result = ValidationResult()
         for item, lock in self.desired():
             identifier = item["id"]
+            if not self.enabled(item):
+                result.info("security-install", f"{identifier}: DISABLED (KIT_BUMBLEBEE_ENABLED; Windows default=false)")
+                continue
+            uses_wsl = self._uses_wsl(item)
+            runtime = "wsl" if uses_wsl else "native"
+            if uses_wsl:
+                try:
+                    WslBumblebee(self.runner).check()
+                except AgentKitError as error:
+                    write_state(self.paths, "security", identifier, Lifecycle.ERROR, revision=lock.revision, reason=str(error))
+                    result.error("security-install", str(error))
+                    continue
             current = read_state(self.paths, "security", identifier)
             current_executable = self.executable(item)
-            if current_executable and current.get("revision") == lock.revision and not force:
+            if (current_executable and current.get("revision") == lock.revision and not force
+                    and current.get("runtime", "native") == runtime):
                 version_ok, _ = self._verify_version(item, current_executable, lock.version)
                 digest_ok = current.get("executable_sha256") == _sha256(current_executable)
                 if version_ok and digest_ok:
                     result.info("security-install", f"{identifier}: уже установлен и проверен, revision {lock.revision[:12]}")
                     continue
-            if platform.system().lower() not in item.get("platforms", []):
+            if platform.system().lower() not in item.get("platforms", []) and not uses_wsl:
                 write_state(self.paths, "security", identifier, Lifecycle.NOT_SUPPORTED, revision=lock.revision)
                 severity = "error" if item.get("required") else "warning"
                 getattr(result, severity)("security-install", f"{identifier}: platform не поддерживается")
@@ -117,11 +156,23 @@ class SecurityToolManager:
             elif install["type"] == "go-install":
                 environment = {"GOBIN": str(root / "bin")}
                 command = ["go", "install", install["module"].replace("{version}", lock.version)]
+                if uses_wsl:
+                    try:
+                        command = WslBumblebee(self.runner).install_command(root / "bin", command[-1])
+                        environment = {}
+                    except AgentKitError as error:
+                        result.error("security-install", str(error))
+                        continue
             else:
                 result.error("security-install", f"{identifier}: неизвестный installation.type")
                 continue
             write_state(self.paths, "security", identifier, Lifecycle.INSTALLED, revision=lock.revision, installation_path=str(root))
-            completed = self.runner(command, env=environment)
+            try:
+                completed = (WslBumblebee(self.runner).run(command) if uses_wsl else self.runner(command, env=environment))
+            except AgentKitError as error:
+                write_state(self.paths, "security", identifier, Lifecycle.ERROR, revision=lock.revision, reason=str(error))
+                result.error("security-install", str(error))
+                continue
             executable = self.executable(item)
             version_ok, version_output = self._verify_version(item, executable, lock.version) if executable else (False, "executable отсутствует")
             if not completed.ok or not executable or not version_ok:
@@ -140,12 +191,13 @@ class SecurityToolManager:
                 executable=str(executable),
                 executable_sha256=_sha256(executable),
                 version_evidence=version_output.strip()[:500],
+                runtime=runtime,
             )
             result.info("security-install", f"{identifier}: ACTIVE {lock.version}")
         return result
 
     def validation_environment(self) -> dict[str, str]:
-        bins = [str(self.tool_root(item["id"]) / "bin") for item, _ in self.desired()]
+        bins = [str(self.tool_root(item["id"]) / "bin") for item, _ in self.desired() if self.enabled(item)]
         environment = {"PATH": os.pathsep.join([*bins, os.environ.get("PATH", "")])}
         by_id = {item["id"]: self.executable(item) for item, _ in self.desired()}
         if by_id.get("semgrep"):
@@ -242,7 +294,8 @@ class SecurityToolManager:
         ensure_runtime(self.paths)
         desired = {item["id"]: item for item, _ in self.desired()}
         status_by_id = {item["id"]: item for item in self.status()}
-        required = ("bumblebee", "skillspector")
+        inventory_enabled = self.enabled({"id": "bumblebee"})
+        required = ("bumblebee", "skillspector") if inventory_enabled else ("skillspector",)
         missing = [
             identifier
             for identifier in required
@@ -252,19 +305,24 @@ class SecurityToolManager:
         report_root.mkdir(parents=True, exist_ok=True)
         report_path = report_root / "scan.json"
         checks: list[dict[str, Any]] = []
+        if not inventory_enabled:
+            checks.append({"check": "Bumblebee project inventory", "status": "SKIPPED",
+                           "reason": "KIT_BUMBLEBEE_ENABLED=false (default in native Windows)"})
         if missing:
             checks.append({"check": "security-tools", "status": "FAIL", "missing_or_unverified": missing})
         else:
-            bumblebee = self.executable(desired["bumblebee"])
-            inventory = self.runner([
-                str(bumblebee), "scan", "--profile", "project", "--root", str(target),
-            ])
-            checks.append({
-                "check": "Bumblebee project inventory",
-                "status": "PASS" if inventory.ok else "FAIL",
-                "exit_code": inventory.returncode,
-                "output": (inventory.stdout + inventory.stderr)[-8000:],
-            })
+            if inventory_enabled:
+                bumblebee = self.executable(desired["bumblebee"])
+                try:
+                    command = (WslBumblebee(self.runner).scan_command(bumblebee, target)
+                               if self._uses_wsl(desired["bumblebee"])
+                               else [str(bumblebee), "scan", "--profile", "project", "--root", str(target)])
+                    inventory = (WslBumblebee(self.runner).run(command) if self._uses_wsl(desired["bumblebee"])
+                                 else self.runner(command))
+                    checks.append({"check": "Bumblebee project inventory", "status": "PASS" if inventory.ok else "FAIL",
+                                   "exit_code": inventory.returncode, "output": (inventory.stdout + inventory.stderr)[-8000:]})
+                except AgentKitError as error:
+                    checks.append({"check": "Bumblebee project inventory", "status": "FAIL", "error": str(error)})
             skillspector = self.executable(desired["skillspector"])
             for index, skill_root in enumerate(sorted({path.expanduser().resolve() for path in skill_roots})):
                 output_path = report_root / f"skillspector-{index + 1}.json"
@@ -280,11 +338,12 @@ class SecurityToolManager:
                     "output": (completed.stdout + completed.stderr)[-4000:],
                     "details_path": str(output_path) if output_path.is_file() else None,
                 })
-        ok = bool(checks) and all(check["status"] == "PASS" for check in checks)
+        ok = bool(checks) and all(check["status"] in {"PASS", "SKIPPED"} for check in checks)
+        performed = any(check["status"] == "PASS" for check in checks)
         report = {
             "version": 1,
             "target": str(target),
-            "status": "PASS" if ok else "FAIL",
+            "status": ("PASS" if performed else "SKIPPED") if ok else "FAIL",
             "checks": checks,
             "report_path": str(report_path),
         }
@@ -295,7 +354,13 @@ class SecurityToolManager:
         result = ValidationResult()
         for state in self.status():
             message = f"{state['id']}: {state['status']}"
-            if state["status"] == Lifecycle.ACTIVE.value:
+            if self._uses_wsl(state):
+                try:
+                    WslBumblebee(self.runner).check()
+                except AgentKitError as error:
+                    result.error("security-doctor", str(error))
+                    continue
+            if state["status"] in {Lifecycle.ACTIVE.value, Lifecycle.DISABLED.value}:
                 result.info("security-doctor", message)
             elif state.get("required"):
                 result.error("security-doctor", message)

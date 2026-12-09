@@ -38,7 +38,7 @@ class ExternalSkillManager:
         self.paths = paths
         self.runner = runner
         self.project_id = project_id
-        self.validator = validator or SecurityToolManager(repository, paths, runner=runner).validate_skill
+        self.validator = validator or SecurityToolManager(repository, paths, runner=runner, project_id=project_id).validate_skill
 
     def _first_party_items(self) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []

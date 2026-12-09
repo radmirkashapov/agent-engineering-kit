@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $Repository = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $GitRoot = git -C $Repository rev-parse --show-toplevel 2> $null
 if ($LASTEXITCODE -ne 0 -or -not $GitRoot) {

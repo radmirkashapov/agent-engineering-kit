@@ -13,6 +13,7 @@ from .paths import KitPaths, ensure_runtime
 
 
 class Lifecycle(str, Enum):
+    DISABLED = "DISABLED"
     NOT_INSTALLED = "NOT_INSTALLED"
     INSTALLED = "INSTALLED"
     VALIDATING = "VALIDATING"

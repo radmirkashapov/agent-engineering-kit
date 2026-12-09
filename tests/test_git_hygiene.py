@@ -92,6 +92,30 @@ def test_clean_repository_passes(repository: Path) -> None:
     assert validate_git_hygiene(repository).ok
 
 
+def test_windows_managed_gitleaks_exe_is_used_for_both_scans(repository, tmp_path, monkeypatch):
+    from agent_engineering_kit.paths import KitPaths
+    import agent_engineering_kit.security_tools as security_tools
+    data = tmp_path / "data"
+    paths = KitPaths(repository, data, data / "runtime", data / "projects", data / "overrides")
+    binary = paths.installations / "security/gitleaks/bin/gitleaks.exe"
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    monkeypatch.setattr(security_tools.platform, "system", lambda: "Windows")
+    run = subprocess.run
+    calls = []
+
+    def fake_run(args, **kwargs):
+        if args[0] == str(binary):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0)
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    result = validate_git_hygiene(repository, paths, require_gitleaks=True)
+    assert result.ok
+    assert [args[1] for args in calls] == ["git", "stdin"]
+
+
 @pytest.mark.parametrize("name", ["nested/mcp-creds.env", "nested/deep/mcp-creds.work.env"])
 @pytest.mark.parametrize("state", ["tracked", "staged", "staged-deleted"])
 def test_nested_credentials_are_rejected_in_index(repository, name, state):
