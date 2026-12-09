@@ -154,6 +154,21 @@ def _parser() -> argparse.ArgumentParser:
     skills.add_parser("list", help="Показать состояние skills")
     skills.add_parser("status", help="Показать состояние skills")
     skills.add_parser("available", help="Показать полный доступный каталог skills")
+    skill_creds = skills.add_parser("creds", help="Общий файл credentials для скриптов skills").add_subparsers(
+        dest="skill_creds_command", required=True,
+    )
+    for action, description in (
+        ("import", "Атомарно заменить credentials выбранного профиля из env-файла"),
+        ("status", "Показать наличие credentials без значений"),
+        ("template", "Вывести пустой env-шаблон из требований effective skills"),
+        ("clear", "Удалить credentials выбранного профиля"),
+    ):
+        command = skill_creds.add_parser(action, help=description)
+        command.add_argument("--profile", default="default", help="Профиль credentials (по умолчанию default)")
+        if action == "import":
+            command.add_argument("--from", dest="source", type=Path, required=True)
+        if action == "clear":
+            command.add_argument("--yes", action="store_true", required=True)
     read_skill = skills.add_parser('read', help='Прочитать skill только в текущем logical project')
     read_skill.add_argument('id')
     read_skill.add_argument('--project-id', required=True)
@@ -724,6 +739,23 @@ def run(argv: list[str] | None = None) -> int:
     paths = resolve_paths()
     repository = paths.repository
     try:
+        if args.command == "skills" and args.skills_command == "creds":
+            from .skill_credentials import Credentials, requirements
+            store = Credentials(profile=args.profile)
+            if args.skill_creds_command == "import":
+                print(store.import_file(args.source))
+            elif args.skill_creds_command == "clear":
+                print("CLEARED" if store.clear() else "EMPTY")
+            else:
+                project = find_project(Path.cwd())
+                metadata = [markdown_frontmatter(source.path / "SKILL.md")
+                            for source in effective_skill_sources(repository, paths, project).values()]
+                if args.skill_creds_command == "template":
+                    for name in requirements(metadata):
+                        print(f"{name}=")
+                else:
+                    print(json.dumps(store.status(metadata), ensure_ascii=False, indent=2))
+            return 0
         if args.command == 'project' and args.project_command == 'memory-event':
             from .memory_events import enqueue
             project = find_project(Path.cwd())
@@ -731,7 +763,6 @@ def run(argv: list[str] | None = None) -> int:
                 enqueue(project, paths)
             return 0
         if args.command == 'skills' and args.skills_command == 'read':
-            from .clients import effective_skill_sources
             from .local_runtime import model_enforcement, portable_content
             project = find_project(Path.cwd())
             if project is None or project.identifier != args.project_id:
@@ -750,7 +781,6 @@ def run(argv: list[str] | None = None) -> int:
             if not re.fullmatch(r'[a-z][a-z0-9-]*', args.id):
                 raise AgentKitError('Некорректный skill ID')
             scope = resolve_scope(paths, args.scope, Path.cwd())
-            from .clients import effective_skill_sources
             project = find_project(Path.cwd())
             sources = effective_skill_sources(repository, paths, project, include_disabled=True)
             candidates = [sources[args.id], *sources[args.id].shadowed] if args.id in sources else []

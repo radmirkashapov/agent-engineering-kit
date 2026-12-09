@@ -1,5 +1,8 @@
 # Индекс документации agent-engineering-kit
 
+- [Credentials Python-скриптов skills: общий файл, helper и профили](runbooks/skill-credentials.md).
+- [Архитектура общего файла credentials skills](superpowers/specs/2026-12-03-skill-credentials-design.md).
+
 - [Декларативные локальные настройки kit-settings.env](wiki/Kit-settings.md).
 
 - [Команды локального runtime: модели, overrides, область skills и Git-события](wiki/Local-runtime-commands.md).

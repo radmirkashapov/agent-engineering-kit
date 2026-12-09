@@ -309,6 +309,7 @@ agent-kit project init --help
 | `agent-kit project ...` | Создать, подключить, обнаружить или сверить logical project и его память. |
 | `agent-kit config explain` | Показать effective configuration, выбранный harness и происхождение решений. |
 | `agent-kit skills ...` | Просмотреть, импортировать, включить, отключить или переопределить skills. |
+| `agent-kit skills creds ...` | Импортировать общий файл credentials скриптов, проверить наличие и сгенерировать шаблон. |
 | `agent-kit mcp ...` | Просмотреть, включить, отключить или переопределить MCP. |
 | `agent-kit mcp oauth login <id>` | Синхронизировать managed MCP-конфигурации и переавторизовать remote OAuth MCP в доступных нативных CLI-клиентах. |
 | `agent-kit mcp launch-command <id>` | Создать контракт и JSON команды для ручной регистрации stdio MCP без Codex и Claude Code. |
@@ -677,6 +678,26 @@ Kit не ограничивается ссылкой на `AI.md`: при `resyn
 Перед каждой новой agent session native instructions требуют выполнить `agent-kit resync` без `--no-update`. Команда обновляет чистый установленный checkout Kit только через `git fetch origin` и `git pull --ff-only`, затем публикует актуальные rules, skills, models и MCP. При грязной копии, сетевой ошибке или ошибке validation агент обязан остановиться и сообщить причину; он не имеет права молча использовать старую ревизию или делать reset/merge. Исключение — только явное указание пользователя запустить `resync --no-update` для диагностики или контролируемой работы с закреплённой ревизией.
 
 Подробные шаги подключения и восстановления `AUTH_REQUIRED` приведены в [инструкциях клиентов](clients/).
+
+## Credentials для скриптов skills
+
+Для доверенных Python-скриптов предусмотрен общий файл `~/.agent-kit/skills.env`. Клиент запускает скрипт обычным способом; отдельный launcher Kit не нужен.
+
+Windows: `%USERPROFILE%\.agent-kit\skills.env`, для профиля `work` — `%USERPROFILE%\.agent-kit\skills.work.env`.
+
+```bash
+cp skills-creds.example.env skills-creds.env
+# Заполнить переменные, необходимые скриптам.
+agent-kit skills creds import --from ./skills-creds.env
+agent-kit skills creds status
+```
+
+```python
+from agent_engineering_kit import skill_credentials as credentials
+token = credentials.get("GITLAB_TOKEN")
+```
+
+Helper читает непустой env, затем файл, не меняя окружение процесса. В шапке skill можно объявить `requires.credentials` для диагностики и `agent-kit skills creds template`. Импорт заменяет профиль целиком; `--profile work` выбирает отдельный `skills.work.env`. Значения остаются в приватном файле текущего OS-пользователя; процессы того же пользователя могут прочитать все credentials. Пакет Kit должен быть доступен Python-окружению скрипта; допускается самостоятельное чтение документированного формата. Подробности, требования к правам и ротация — в [руководстве](docs/runbooks/skill-credentials.md).
 
 ## Credentials и OAuth для MCP
 
