@@ -24,7 +24,7 @@
 |---|---|---|
 | Python 3.10+ и pip | CLI Kit и установка пакета | [Python](https://www.python.org/downloads/) |
 | Git | Checkout Kit, внешние пакеты, обновления | [Git](https://git-scm.com/downloads) |
-| Go | Сборка закреплённых Gitleaks и Bumblebee; в CI используется Go 1.25.x | [Go](https://go.dev/doc/install) |
+| Go | Сборка закреплённого Gitleaks и включённого Bumblebee; в CI используется Go 1.25.x | [Go](https://go.dev/doc/install) |
 | uv | Изолированная установка Python security tools и запуск uv/uvx MCP | [uv](https://docs.astral.sh/uv/getting-started/installation/) |
 | Node.js LTS, npm и npx | MCP с установкой/запуском через npm/npx | [Node.js](https://nodejs.org/en/download) |
 | Docker Desktop/Engine, если включены Docker MCP | GitHub, SonarQube и Docker MCP Toolkit | [Docker](https://docs.docker.com/get-started/get-docker/) |
@@ -95,9 +95,9 @@ agent-kit help
 
 `bootstrap/install.sh` не запускается нативно в Windows. Для обычного Windows PowerShell используйте PowerShell-скрипт из корня полного Git checkout; Bash-вариант допустим только в WSL или Git Bash.
 
-Для полного штатного security baseline на Windows используйте WSL2 и Linux-инструкцию выше: обязательный Bumblebee в `catalog/security.yaml` не поддерживает native Windows. Нативный PowerShell bootstrap остаётся доступен, но полный resync с неизменённым каталогом остановится на этом ограничении. Установка Go или Gitleaks не делает Bumblebee поддерживаемым. Git Bash также не превращает Windows-процесс в Linux.
+В native Windows Bumblebee по умолчанию выключен: для обычного bootstrap WSL2 не нужен. Остальные средства безопасности, включая Gitleaks, продолжают устанавливаться и проверяться. Doctor показывает Bumblebee как `DISABLED`, а `security scan` явно отмечает пропуск инвентаризации проекта; это не отключает проверку skills через SkillSpector.
 
-В WSL установите зависимости внутри дистрибутива и используйте отдельный Linux checkout. Нативные Windows Python/Go из `PATH` не заменяют Linux-инструменты. PowerShell-скрипты Kit сохраняются в UTF‑8 с BOM для корректной кириллицы в Windows PowerShell 5.1; изменение console code page не заменяет правильную кодировку исходника.
+PowerShell-скрипты Kit сохраняются в UTF‑8 с BOM для корректной кириллицы в Windows PowerShell 5.1. Managed binaries security tools и MCP ищутся с учётом `.exe`; уже указанный суффикс и точки в имени команды сохраняются. Пути с пробелами передаются отдельными аргументами без shell-подстановки.
 
 ```powershell
 # Создать private env-файлы до bootstrap и заполнить только нужные значения.
@@ -119,6 +119,26 @@ agent-kit validate --ci
 agent-kit doctor
 agent-kit help
 ```
+
+### Необязательный Bumblebee через WSL2 в Windows
+
+WSL2 устанавливает сам разработчик, если нужна инвентаризация Bumblebee. Kit не включает компоненты Windows, не устанавливает WSL и не меняет default-дистрибутив. В уже настроенном default-дистрибутиве должен быть установлен Linux Go. Проверьте вручную:
+
+```powershell
+wsl --list --verbose
+wsl --exec uname -r
+wsl --exec go version
+```
+
+Требуется версия 2 для default-дистрибутива; проверка ядра ожидает стандартное обозначение WSL2. После подготовки раскомментируйте строку в `kit-settings.env`:
+
+```dotenv
+KIT_BUMBLEBEE_ENABLED=true
+```
+
+Затем выполните `agent-kit resync --no-update`. На Windows Kit соберёт закреплённый Bumblebee через Go в WSL2 и будет запускать только его инвентаризацию через этот дистрибутив. Пути Windows переводятся через `wslpath`; остальные scanners и CLI остаются нативными. Если WSL2, Linux Go или доступ к пути отсутствуют, включённый Bumblebee завершится понятной ошибкой. Для отключения задайте `KIT_BUMBLEBEE_ENABLED=false`; установленные файлы при этом не удаляются.
+
+Можно по желанию установить весь Kit внутри WSL как отдельную Linux-установку по инструкции выше. У неё будет собственное окружение и собственный home. Нативный Windows Go не заменяет Linux Go внутри WSL.
 
 Не добавляйте `mcp-creds.env`, `model-creds.env` и `skills-creds.env` в Git, не передавайте их в чат и не помещайте literal secrets в YAML. Bootstrap и каждый `resync` перечитывают штатные env-файлы из канонического checkout Kit. После создания или редактирования файлов достаточно:
 
@@ -146,6 +166,7 @@ Kit не заменяет Git, Pull Request, CI или выбранный AI-к�
 | --- | --- |
 | `KIT_MODEL_ENFORCEMENT` | `true` сохраняет обычную политику моделей Kit. `false` снимает структурированную привязку к конкретным моделям в runtime-копиях skills и effective agents/rules: модель выбирается в клиенте. Каталог providers, API keys, исходники и CI baseline сохраняются; требования reasoning/coding остаются. |
 | `KIT_MEMORY_AUTO_UPDATE` | `true` включает автоматическую индексацию при init и обновления памяти при управляемой работе и Git-событиях. `false` оставляет существующие индексы без автообновления. Явный `agent-kit project memory-refresh` работает в обоих режимах. Нужны доступные Codebase Memory/Serena; `SKIPPED` означает отсутствие индексации. |
+| `KIT_BUMBLEBEE_ENABLED` | По умолчанию `false` в native Windows и `true` в Linux/macOS. Отключает установку и инвентаризацию Bumblebee; другие scanners продолжают работать. При `true` на Windows используется вручную подготовленный default-дистрибутив WSL2 с Linux Go. Kit сам WSL не устанавливает. |
 | `KIT_SKILLS_ALLOW/BLOCK` | Выбирает навыки по ID из `agent-kit skills available`. |
 | `KIT_AGENTS_ALLOW/BLOCK` | Выбирает роли по ID из `agents/*.md`. |
 | `KIT_RULES_ALLOW/BLOCK` | Выбирает инструкции по имени `rules/<id>.md` без расширения. |
@@ -956,7 +977,7 @@ agent-kit security scan
 agent-kit security validate
 ```
 
-`agent-kit install` и `agent-kit resync` устанавливают закреплённые версии Bumblebee и SkillSpector вместе с остальными обязательными средствами безопасности. `security scan [path]` запускает Bumblebee для инвентаризации метаданных зависимостей и инструментов проекта, а SkillSpector — для всех действующих skills: встроенных, установленных из каталога, активных проектных skills и разрешённых локальных замен. Тот же механизм разрешения применяет приоритеты, `disable` и allowlist/blocklist, поэтому вытесненный или отключённый каталог повторно не сканируется как действующий. SkillSpector работает с `--no-llm`, поэтому проверка не отправляет содержимое skills внешней модели. Сводный отчёт хранится в `<data>/state/reports/security/`.
+`agent-kit install` и `agent-kit resync` устанавливают закреплённые версии средств безопасности. Bumblebee устанавливается и запускается только при включённом `KIT_BUMBLEBEE_ENABLED`: по умолчанию Linux/macOS — включён, native Windows — выключен. `security scan [path]` использует включённый Bumblebee для инвентаризации метаданных зависимостей и инструментов проекта, а SkillSpector — для всех действующих skills: встроенных, установленных из каталога, активных проектных skills и разрешённых локальных замен. При выключенной инвентаризации отчёт показывает `SKIPPED`, а проверки SkillSpector сохраняются; если ничего не выполнялось, итог также `SKIPPED`, а не `PASS`. Тот же механизм разрешения применяет приоритеты, `disable` и allowlist/blocklist, поэтому вытесненный или отключённый каталог повторно не сканируется как действующий. SkillSpector работает с `--no-llm`, поэтому проверка не отправляет содержимое skills внешней модели. Сводный отчёт хранится в `<data>/state/reports/security/`.
 
 ## Политика моделей
 

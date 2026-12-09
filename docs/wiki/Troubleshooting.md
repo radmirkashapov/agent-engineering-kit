@@ -12,7 +12,9 @@ agent-kit skills status
 
 ## Первая установка сообщает Managed Gitleaks не установлен
 
-Gitleaks ставится Kit автоматически; для текущего `go-install` требуются Go и uv в `PATH`. В старых версиях resync strict validation ошибочно выполнялась до установки scanners, а native Windows resolver не учитывал `gitleaks.exe`. Обновите Kit и повторите bootstrap/resync. В исправленном порядке статические проверки выполняются до установки, затем запускается обязательный Gitleaks scan; отсутствие scanner или ошибка сканирования по-прежнему блокирует публикацию. Самостоятельная установка глобального Gitleaks не заменяет managed binary. Полный штатный baseline на Windows требует WSL2 из-за обязательного Bumblebee без native Windows поддержки.
+Gitleaks ставится Kit автоматически; для текущего `go-install` требуются Go и uv в `PATH`. В старых версиях resync strict validation ошибочно выполнялась до установки scanners, а native Windows resolver не учитывал `gitleaks.exe`. Обновите Kit и повторите bootstrap/resync. В исправленном порядке статические проверки выполняются до установки, затем запускается обязательный Gitleaks scan; отсутствие scanner или ошибка сканирования по-прежнему блокирует публикацию. Самостоятельная установка глобального Gitleaks не заменяет managed binary. Поиск `.exe` общий для управляемых security tools и MCP, включая имена с точками.
+
+В нативной Windows Bumblebee по умолчанию выключен и не требует WSL2. Чтобы включить инвентаризацию, разработчик самостоятельно готовит основной дистрибутив WSL2 с Linux Go и задаёт `KIT_BUMBLEBEE_ENABLED=true`. При отсутствии подсистемы или Go ошибка будет явной; установка WSL автоматически не запускается. Отключение возвращает `DISABLED`/`SKIPPED` для Bumblebee, сохраняя остальные проверки.
 
 Если ошибка PowerShell отображается как `РќРµ...`, используйте актуальные `.ps1`, сохранённые в UTF‑8 с BOM, либо сохраните свою копию в этой кодировке. Это проблема чтения исходника Windows PowerShell 5.1; она не является причиной ошибки Gitleaks. Требования перечислены в [быстром старте](https://github.com/radmirkashapov/agent-engineering-kit/blob/main/README.md#что-установить-вручную).
 

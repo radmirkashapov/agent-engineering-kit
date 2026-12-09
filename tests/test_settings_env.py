@@ -56,3 +56,14 @@ def test_explicit_mcp_selection_activates_without_project_signal(tmp_path):
     paths = KitPaths(repo, tmp_path, tmp_path/'runtime', tmp_path/'projects', tmp_path/'overrides')
     atomic_write(tmp_path/'kit-settings.env', 'KIT_MCP_ALLOW=sonarqube\n')
     assert McpManager(repo, paths).is_enabled({'id': 'sonarqube', 'activation': 'sonar'})
+
+
+def test_bumblebee_setting_respects_project_layer_and_boolean_validation(tmp_path):
+    root = tmp_path / "data/overrides"
+    atomic_write(tmp_path / "kit-settings.env", "KIT_BUMBLEBEE_ENABLED=false\n")
+    atomic_write(root / "projects/demo/kit-settings.env", "KIT_BUMBLEBEE_ENABLED=true\n")
+    assert read_settings(tmp_path, root, "demo")["KIT_BUMBLEBEE_ENABLED"] is True
+    assert read_settings(tmp_path, root)["KIT_BUMBLEBEE_ENABLED"] is False
+    atomic_write(tmp_path / "kit-settings.env", "KIT_BUMBLEBEE_ENABLED=invalid\n")
+    with pytest.raises(AgentKitError):
+        read_settings(tmp_path, root)

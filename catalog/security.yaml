@@ -54,7 +54,8 @@ security:
       # Upstream repository переименован, но go.mod намеренно сохраняет прежний module path.
       module: github.com/zricethezav/gitleaks/v8@{version}
 
-  # Bumblebee обязателен для общей инвентаризации project dependencies и agent tooling.
+  # Bumblebee проверяется при включённой инвентаризации. Native Windows default=false;
+  # KIT_BUMBLEBEE_ENABLED=true использует вручную подготовленный WSL2 (Linux runtime).
   - id: bumblebee
     name: Perplexity Bumblebee
     required: true

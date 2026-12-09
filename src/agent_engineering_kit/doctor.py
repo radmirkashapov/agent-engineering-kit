@@ -78,5 +78,5 @@ def doctor(repository: Path, paths: KitPaths) -> ValidationResult:
             result.error("client-mcp-doctor", f"State client registrations повреждён: {error}")
     else:
         result.warning("client-mcp-doctor", "Client MCP registrations ещё не созданы; выполните agent-kit resync")
-    result.extend(SecurityToolManager(repository, paths).doctor())
+    result.extend(SecurityToolManager(repository, paths, project_id=project.identifier if project else None).doctor())
     return result

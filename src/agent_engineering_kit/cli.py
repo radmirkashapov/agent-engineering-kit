@@ -977,7 +977,8 @@ def run(argv: list[str] | None = None) -> int:
         if args.command == "override":
             return _handle_generic_override(args, repository, paths)
         if args.command == "security":
-            manager = SecurityToolManager(repository, paths)
+            project = find_project(Path(args.path).expanduser().resolve() if hasattr(args, "path") else Path.cwd())
+            manager = SecurityToolManager(repository, paths, project_id=project.identifier if project else None)
             if args.security_command == "status":
                 _print_rows(manager.status())
                 return 0

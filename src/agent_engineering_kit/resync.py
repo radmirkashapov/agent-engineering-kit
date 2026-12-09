@@ -110,7 +110,7 @@ def resync(
         messages = "; ".join(item.message for item in repository_validation.diagnostics if item.severity == "ERROR")
         raise AgentKitError(f"Resync остановлен repository validation: {messages}")
     env_imports = sync_repository_env(repository, paths, project=project)
-    security_manager = SecurityToolManager(repository, paths)
+    security_manager = SecurityToolManager(repository, paths, project_id=project.identifier if project else None)
     if install_security:
         security_result = security_manager.install(force=force)
         if not security_result.ok:

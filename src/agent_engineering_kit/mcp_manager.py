@@ -189,10 +189,9 @@ class McpManager:
         command = item.get("command") or item.get("installation", {}).get("command")
         if not command:
             return None
-        candidate = self.component_root(item["id"]) / "bin" / command
-        if platform.system() == "Windows" and candidate.with_suffix(".exe").is_file():
-            return candidate.with_suffix(".exe")
-        if candidate.is_file():
+        from .executables import managed_executable
+        candidate = managed_executable(self.component_root(item["id"]) / "bin", command)
+        if candidate is not None:
             return candidate
         if item.get("installation", {}).get("type") == "external-command":
             discovered = shutil.which(command)
