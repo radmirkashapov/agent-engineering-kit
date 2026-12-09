@@ -30,12 +30,7 @@ mv "$POINTER_TMP" "$POINTER"
 
 # Заполненные env-файлы локальны и игнорируются Git. Импортируем их сразу,
 # чтобы первая синхронизация использовала тот же private vault, что и CLI.
-if [ -f "$REPOSITORY/mcp-creds.env" ]; then
-    python3 -m agent_engineering_kit.cli mcp creds import --from "$REPOSITORY/mcp-creds.env"
-fi
-if [ -f "$REPOSITORY/model-creds.env" ]; then
-    python3 -m agent_engineering_kit.cli models creds import --from "$REPOSITORY/model-creds.env"
-fi
+python3 -m agent_engineering_kit.repository_env "$REPOSITORY"
 python3 -m agent_engineering_kit.cli models sync
 
 # Заполненные настройки перечитываются resync и сразу применяются к клиентам.

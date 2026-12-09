@@ -28,13 +28,10 @@ New-Item -ItemType Directory -Force -Path $StateDirectory | Out-Null
 [System.IO.File]::WriteAllText($PointerTemporary, "$Repository`n", (New-Object System.Text.UTF8Encoding($false)))
 Move-Item -Force -Path $PointerTemporary -Destination $Pointer
 
-if (Test-Path (Join-Path $Repository "mcp-creds.env")) {
-    python -m agent_engineering_kit.cli mcp creds import --from (Join-Path $Repository "mcp-creds.env")
-}
-if (Test-Path (Join-Path $Repository "model-creds.env")) {
-    python -m agent_engineering_kit.cli models creds import --from (Join-Path $Repository "model-creds.env")
-}
+python -m agent_engineering_kit.repository_env $Repository
+if ($LASTEXITCODE -ne 0) { throw "Не удалось синхронизировать env-файлы Kit" }
 python -m agent_engineering_kit.cli models sync
+if ($LASTEXITCODE -ne 0) { throw "Не удалось синхронизировать модели клиентов" }
 
 # Заполненные настройки сразу применяются той же синхронизацией, что и в CLI.
 if ((Test-Path (Join-Path $Repository "kit-settings.env")) -or (Test-Path (Join-Path $DataHome "kit-settings.env"))) {

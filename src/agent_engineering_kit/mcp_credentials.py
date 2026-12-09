@@ -243,11 +243,14 @@ class McpCredentialStore:
         return self.paths.secrets / "atlassian-dc-mcp.env"
 
     def import_file(self, source: Path, servers: Iterable[dict[str, Any]]) -> Path:
-        requirements = credential_requirements(servers)
         try:
             text = source.read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             raise AgentKitError("Не удалось прочитать файл credentials MCP") from None
+        return self.import_text(text, servers)
+
+    def import_text(self, text: str, servers: Iterable[dict[str, Any]]) -> Path:
+        requirements = credential_requirements(servers)
         values = parse_credentials(text, allowed=set(requirements))
         # Проверить обе границы до первого изменения vault.
         try:

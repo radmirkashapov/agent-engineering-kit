@@ -33,6 +33,7 @@ from .projects import LogicalProject
 from .overrides import validate_overrides
 from .security_tools import SecurityToolManager
 from .sync import revision, update_repository
+from .repository_env import sync_repository_env
 from .validation import validate
 
 
@@ -48,6 +49,7 @@ class ResyncReport:
     project_skills: dict[str, object] | None = None
     docker_mcp_skipped: str | None = None
     warnings: list[str] = field(default_factory=list)
+    env_imports: list[str] = field(default_factory=list)
 
 
 def build_session_manifest(
@@ -90,9 +92,9 @@ def resync(
     force: bool = False,
 ) -> ResyncReport:
     from .settings_env import read_settings
-    read_settings(repository, paths.overrides, project.identifier if project else None)
     if update_kit:
         update_repository(repository)
+    read_settings(repository, paths.overrides, project.identifier if project else None)
     ensure_runtime(paths)
     agent_kit_enabled = read_status(paths).enabled
     initialize_override_workspace(repository, paths)
@@ -104,6 +106,7 @@ def resync(
     if not repository_validation.ok:
         messages = "; ".join(item.message for item in repository_validation.diagnostics if item.severity == "ERROR")
         raise AgentKitError(f"Resync остановлен repository validation: {messages}")
+    env_imports = sync_repository_env(repository, paths, project=project)
     security_manager = SecurityToolManager(repository, paths)
     if install_security:
         security_result = security_manager.install(force=force)
@@ -252,4 +255,5 @@ def resync(
         [str(path) for path in generated], changed, incomplete, project_skills,
         docker_mcp_skipped=docker_mcp_skipped,
         warnings=[item.message for item in getattr(mcp_result, 'diagnostics', []) if item.severity == 'WARNING'],
+        env_imports=env_imports,
     )

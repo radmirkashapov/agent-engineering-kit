@@ -1,5 +1,7 @@
 # Индекс документации agent-engineering-kit
 
+- [Автообновление env-файлов через bootstrap и resync](runbooks/repository-env-sync.md).
+
 - [Credentials Python-скриптов skills: общий файл, helper и профили](runbooks/skill-credentials.md).
 - [Архитектура общего файла credentials skills](superpowers/specs/2026-12-03-skill-credentials-design.md).
 

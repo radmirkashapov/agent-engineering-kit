@@ -15,6 +15,8 @@ agent-kit doctor
 
 Bootstrap устанавливает Python CLI и записывает абсолютный путь checkout в <data>/state/repository-path. Каталог данных по умолчанию — $XDG_DATA_HOME/agent-engineering-kit либо ~/.local/share/agent-engineering-kit. AGENT_KIT_DATA_HOME задаёт другой data home, а AGENT_KIT_REPOSITORY временно указывает иной checkout и имеет приоритет над сохранённым путём.
 
+Bootstrap и каждый `resync` перечитывают `mcp-creds.env`, `model-creds.env`, `skills-creds.env`, `skills-creds.<profile>.env` и `kit-settings.env` из checkout Kit. После редактирования выполните `agent-kit resync --no-update`; ручной импорт больше не обязателен. Отсутствующий source сохраняет vault, присутствующий заменяет его целиком. `.env` — только legacy MCP fallback при отсутствии `mcp-creds.env`, примеры пропускаются. Полный контракт — в [руководстве](https://github.com/radmirkashapov/agent-engineering-kit/blob/main/docs/runbooks/repository-env-sync.md).
+
 Для разработки самого Kit создайте виртуальное окружение:
 
 ```bash

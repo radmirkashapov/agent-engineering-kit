@@ -397,6 +397,30 @@ def test_resync_without_project_skips_project_skills(monkeypatch, resync_environ
     assert json.loads((env.paths.state / "effective-environment.json").read_text())["project_skills"] is None
 
 
+def test_resync_imports_env_after_update_before_consumers(monkeypatch, resync_environment) -> None:
+    env = resync_environment
+    monkeypatch.setattr(resync_module, "update_repository", lambda *_: env.calls.append("git-update"))
+    monkeypatch.setattr(resync_module, "sync_repository_env", lambda *_args, **_kwargs: env.calls.append("env-import"))
+    monkeypatch.setattr(resync_module, "sync_client_models", lambda *_args, **_kwargs: env.calls.append("models"))
+    resync(env.repository, env.paths, project=env.project, update_kit=True)
+    assert env.calls.index("git-update") < env.calls.index("env-import")
+    assert env.calls.index("env-import") < env.calls.index("mcp")
+    assert env.calls.index("env-import") < env.calls.index("clients")
+    assert env.calls.index("env-import") < env.calls.index("models")
+
+
+def test_resync_stops_before_consumers_on_env_import_error(monkeypatch, resync_environment) -> None:
+    env = resync_environment
+
+    def reject(*_args, **_kwargs):
+        raise AgentKitError("invalid env source")
+
+    monkeypatch.setattr(resync_module, "sync_repository_env", reject)
+    with pytest.raises(AgentKitError, match="invalid env source"):
+        resync(env.repository, env.paths, update_kit=False)
+    assert "mcp" not in env.calls and "clients" not in env.calls
+
+
 def test_resync_registers_client_models_after_client_adapters(monkeypatch, resync_environment) -> None:
     env = resync_environment
     monkeypatch.setattr(
