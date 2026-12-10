@@ -211,6 +211,7 @@ def test_skill_precedence_selects_one_directory_with_shadowed_provenance(tmp_pat
     repository = tmp_path / "kit"
     for directory in ("clients", "schemas"):
         shutil.copytree(real / directory, repository / directory)
+    shutil.copy(real / 'AI.md', repository / 'AI.md')
     data = tmp_path / "data"
     paths = KitPaths(repository, data, data / "runtime", data / "projects", data / "overrides")
     builtin = repository / "skills/first-party/example"
@@ -276,6 +277,7 @@ def test_effective_skill_index_keeps_description_in_one_markdown_cell(tmp_path: 
     real = Path(__file__).resolve().parents[1]
     for directory in ("clients", "catalog", "locks", "schemas"):
         shutil.copytree(real / directory, repository / directory)
+    shutil.copy(real / 'AI.md', repository / 'AI.md')
     skill = repository / "skills/first-party/example/SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_text(
@@ -409,7 +411,8 @@ def test_sync_generates_thin_runtime_adapters(tmp_path: Path) -> None:
     expected = (
         "# Сгенерировано agent-kit; локальный runtime, не Git.\n"
         f"kit_repository: {repository}\n"
-        f"entrypoint: {repository / 'AI.md'}\n"
+        f"entrypoint: {data / 'installations/clients/shared/effective-instructions.md'}\n"
+        f"canonical_entrypoint: {repository / 'AI.md'}\n"
         f"effective_policy: {data / 'installations/clients/shared/effective-policy.json'}\n"
         f"skills: {data / 'installations/clients/shared/skills'}\n"
         f"effective_skills: {json.dumps(str(data / 'installations/clients/shared/effective-skills.md'))}\n"
@@ -846,7 +849,7 @@ def test_instruction_bridge_preserves_user_text_and_is_idempotent(tmp_path: Path
     assert first.count("agent-engineering-kit:start") == 1
     config = tmp_path / ".config/opencode/opencode.json"
     document = json.loads(config.read_text(encoding="utf-8"))
-    assert document["instructions"] == [str((repository / "AI.md").resolve())]
+    assert document["instructions"] == [str(paths.installations / 'clients/shared/effective-instructions.md')]
     cline_rule = tmp_path / ".cline/rules/agent-engineering-kit.md"
     cline_content = cline_rule.read_text(encoding="utf-8")
     assert str(repository / "AI.md") in cline_content

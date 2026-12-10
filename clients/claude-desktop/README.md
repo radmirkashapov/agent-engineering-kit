@@ -1,5 +1,7 @@
 # Claude Desktop
 
+Полный текст правил, ролей и соглашений собирается в `<data>/installations/clients/shared/effective-instructions.md`. Для конкретного логического проекта используйте `<data>/installations/clients/projects/<project-id>/effective-instructions.md` после синхронизации из его корня. Добавьте содержимое в инструкции соответствующего проекта Desktop и обновляйте его после изменения политики. Файлы глобальных инструкций других клиентов не подключаются к чату Desktop автоматически. Текущую конфигурацию также можно получить командой `agent-kit instructions` из папки проекта. Подробнее — [доставка инструкций](../../docs/wiki/Client-instructions.md).
+
 Claude Desktop управляет MCP отдельно от Claude Code. Включите нужный сервер через `agent-kit mcp enable <id> --scope global`, затем вручную зарегистрируйте его в Claude Desktop через Settings → Developer → Edit Config (`claude_desktop_config.json`). Если Kit сообщает `CONFIG_REQUIRED`, завершите регистрацию по показанной инструкции клиента и перезапустите Desktop.
 
 После сохранения конфигурации проверьте, что сервер появился в списке подключений Desktop. Настройки другого клиента не создают такую регистрацию автоматически.
