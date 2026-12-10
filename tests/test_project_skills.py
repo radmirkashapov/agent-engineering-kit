@@ -124,6 +124,7 @@ def publication_fixture(fixture):
     real = Path(__file__).resolve().parents[1]
     for directory in ("clients", "catalog", "locks", "schemas"):
         shutil.copytree(real / directory, fixture.paths.repository / directory, dirs_exist_ok=True)
+    shutil.copy(real / 'AI.md', fixture.paths.repository / 'AI.md')
     return fixture
 
 

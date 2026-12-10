@@ -28,6 +28,7 @@ from .mcp_oauth import reauthenticate_native_mcp
 from .events import read_events
 from .harness import resolve_harness
 from .io import markdown_frontmatter
+from .instructions import DISABLED_INSTRUCTIONS, SECTIONS, current_instruction_project
 from .override_service import (
     GENERIC_OVERRIDE_KINDS,
     install_generic_override,
@@ -78,7 +79,7 @@ from .task_workflow import (
 from .validation import VALIDATORS, validate
 from .worktrees import create_managed_worktrees, plan_managed_worktrees
 from .process import run_command
-from .clients import effective_skill_inventory, effective_skill_sources, expose_native_instructions, project_skill_status_report, register_native_mcp
+from .clients import client_instructions, effective_skill_inventory, effective_skill_sources, expose_native_instructions, project_skill_status_report, register_native_mcp
 from .git_provenance import (
     CLIENT_IDS,
     commit as provenance_commit,
@@ -105,6 +106,8 @@ def _parser() -> argparse.ArgumentParser:
     enable = subs.add_parser("enable", help="Глобально включить применение профилей и правил Agent Kit")
     enable.add_argument("--reset", action="store_true", help="Удалить machine-local state и вернуть значение по умолчанию")
     subs.add_parser("status", help="Показать глобальное состояние Agent Kit")
+    instructions = subs.add_parser('instructions', help='Прочитать полные effective-инструкции для текущего проекта')
+    instructions.add_argument('--section', choices=SECTIONS, default='all', help='Раздел для чтения без обрезки tool output')
     git = subs.add_parser("git", help="Выполнить Git-операцию с provenance AI-агента").add_subparsers(
         dest="git_command", required=True,
     )
@@ -741,6 +744,13 @@ def run(argv: list[str] | None = None) -> int:
     paths = resolve_paths()
     repository = paths.repository
     try:
+        if args.command == 'instructions':
+            if not read_status(paths).enabled:
+                print(DISABLED_INSTRUCTIONS, end='')
+            else:
+                project = current_instruction_project(Path.cwd(), paths)
+                print(client_instructions(repository, paths, project=project, section=args.section), end='')
+            return 0
         if args.command == "skills" and args.skills_command == "creds":
             from .skill_credentials import Credentials, requirements
             store = Credentials(profile=args.profile)

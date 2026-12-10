@@ -14,7 +14,9 @@ from typing import Any
 from urllib.parse import quote
 
 from .access import resolve_access
-from .conventions import load_conventions
+from .instructions import (
+    DISABLED_INSTRUCTIONS, build_instruction_policy, instruction_directory, render_instructions,
+)
 from .catalog import resolve_desired
 from .component_state import Lifecycle, read_state
 from .errors import AgentKitError
@@ -303,13 +305,13 @@ def _sync_opencode_instructions(
     home: Path,
     agent_kit_enabled: bool,
 ) -> Path:
-    """Подключить canonical AI.md через нативное поле OpenCode instructions."""
+    """Подключить полный effective-снимок через поле OpenCode instructions."""
     config_path = _opencode_config_path(home)
     document = _load_opencode_config(config_path)
     configured = document.get("instructions", [])
     if not isinstance(configured, list) or not all(isinstance(item, str) for item in configured):
         raise AgentKitError(f"OpenCode instructions должен быть массивом строк: {config_path}")
-    managed_path = str((repository / "AI.md").resolve())
+    managed_path = str((instruction_directory(paths) / 'effective-instructions.md').resolve())
     state_path = paths.state / "opencode-managed-instructions.json"
     owned: set[str] = set()
     if state_path.is_file():
@@ -321,6 +323,10 @@ def _sync_opencode_instructions(
         except (OSError, json.JSONDecodeError):
             pass
     updated = list(configured)
+    # Migrate only paths owned by Kit; never remove a user's canonical import.
+    for stale in owned - {managed_path}:
+        updated = [item for item in updated if item != stale]
+    owned.intersection_update({managed_path})
     if agent_kit_enabled:
         if managed_path not in updated:
             updated.append(managed_path)
@@ -339,28 +345,13 @@ _CLINE_RULE_START = "<!-- agent-engineering-kit:start -->"
 _CLINE_RULE_END = "<!-- agent-engineering-kit:end -->"
 
 
-def _mcp_execution_contract(repository: Path, paths: KitPaths | None = None) -> str:
-    """Materialize critical tool-routing rules for clients without imports."""
-    source = repository / "rules" / "mcp-execution.md"
-    if paths is not None and source.is_file():
-        items = apply_local_overrides([{'id': 'mcp-execution', 'content': source.read_text(encoding='utf-8')}], paths.overrides, 'rules')
-        access = resolve_access({'mcp-execution'}, paths.overrides, 'rules', repository=repository)
-        return items[0]['content'] if items and access['mcp-execution'].enabled else ''
-    try:
-        content = source.read_text(encoding="utf-8").strip()
-    except OSError as error:
-        raise AgentKitError(f"Не удалось прочитать обязательный MCP protocol: {source}") from error
-    if not content:
-        raise AgentKitError(f"Обязательный MCP protocol пуст: {source}")
-    return content
-
-
 def _sync_cline_rule(
     repository: Path,
     paths: KitPaths,
     *,
     home: Path,
     agent_kit_enabled: bool,
+    instructions: str = '',
 ) -> Path:
     """Publish one namespaced native Cline rule without touching user rules."""
     target = _cline_root(home) / "rules" / "agent-engineering-kit.md"
@@ -372,18 +363,12 @@ def _sync_cline_rule(
         content = (
             f"{_CLINE_RULE_START}\n"
             "# Agent Engineering Kit\n\n"
-            f"Используй canonical instructions: {repository / 'AI.md'}\n"
-            f"Применяй effective local agents/rules из: {paths.installations / 'clients' / 'shared' / 'effective-policy.json'}\n"
-            "Для logical project используй installations/clients/projects/<project-id>/effective-policy.json. "
-            "Локальный models.enforcement=false отменяет model-привязки исходных описаний Kit; "
-            "применяй только включённые effective-компоненты.\n"
             "До анализа задачи, ответа, tool call или изменения файла обязательно выполни `agent-kit resync` без `--no-update` "
             "и продолжай только после успешного завершения. При ошибке preflight не обходи её и не используй `--no-update`, "
             "если пользователь не попросил этого явно; не копируй global rules в project.\n"
             "Если Cline создаёт commit, выполняй только `agent-kit git commit --client cline -m \"<message>\"`; "
             "не вызывай прямой `git commit`.\n\n"
-            "Ниже приведён активный MCP protocol; локальное отключение правила оставляет этот раздел пустым.\n\n"
-            f"{_mcp_execution_contract(repository, paths)}\n"
+            f"{instructions}\n"
             f"{_CLINE_RULE_END}\n"
         )
         atomic_write(target, content)
@@ -706,57 +691,18 @@ def _sync_clients(
     effective_index = shared.parent / "effective-skills.md"
     atomic_write(effective_index, _render_effective_skill_index(skill_sources))
 
-    agents = []
-    for path in sorted((repository / "agents").glob("*.md")):
-        metadata = markdown_frontmatter(path)
-        agents.append({**metadata, "id": metadata.get("id", path.stem), "content": path.read_text(encoding="utf-8")})
-    rules = [
-        {
-            "id": path.stem,
-            "policy": "enforced" if path.stem in {"security", "context", "models"} else "configurable",
-            "content": path.read_text(encoding="utf-8"),
-        }
-        for path in sorted((repository / "rules").glob("*.md"))
-    ]
-    effective_agents = apply_local_overrides(
-        agents,
-        paths.overrides,
-        "agents",
-        project_id,
-        enforced={item["id"] for item in agents if item.get("policy") == "enforced"},
-    )
-    effective_rules = apply_local_overrides(
-        rules,
-        paths.overrides,
-        "rules",
-        project_id,
-        enforced={item["id"] for item in rules if item["policy"] == "enforced"},
-    )
-    def selected(items, kind):
-        access = resolve_access({item['id'] for item in items}, paths.overrides, kind, project_id, repository=repository)
-        return [item for item in items if access[item['id']].enabled]
-    effective_agents = selected(effective_agents, 'agents')
-    effective_rules = selected(effective_rules, 'rules')
-    if not enforce_models:
-        for item in [*effective_agents, *effective_rules]:
-            item.pop('model', None)
-            item['content'] = portable_content(item['content'])
+    policy = build_instruction_policy(repository, paths, project=project, project_id=project_id,
+                                      capability_policy=capability_policy)
     effective_policy = shared.parent / "effective-policy.json"
     atomic_write(
         effective_policy,
-        json.dumps(
-            {
-                "version": 2,
-                "model_enforcement": enforce_models,
-                "agents": effective_agents,
-                "rules": effective_rules,
-                "conventions": load_conventions(repository, project, paths=paths) if (repository / 'conventions').is_dir() else [],
-                "capability_policy": capability_policy or {"values": {"models.enforcement": enforce_models}, "provenance": {}, "warnings": []},
-            },
-            ensure_ascii=False,
-            indent=2,
-        ) + "\n",
+        json.dumps(policy, ensure_ascii=False, indent=2) + "\n",
     )
+    instructions_path = shared.parent / 'effective-instructions.md'
+    atomic_write(instructions_path, render_instructions(
+        repository, paths, policy, project_id=project_id,
+        skill_index=_render_effective_skill_index(skill_sources),
+    ))
 
     for client in CLIENTS:
         adapter = load_yaml(repository / "clients" / client / "adapter.yaml")
@@ -765,7 +711,8 @@ def _sync_clients(
         content = (
             "# Сгенерировано agent-kit; локальный runtime, не Git.\n"
             f"kit_repository: {repository}\n"
-            f"entrypoint: {repository / adapter['entrypoint']}\n"
+            f"entrypoint: {instructions_path}\n"
+            f"canonical_entrypoint: {repository / adapter['entrypoint']}\n"
             f"effective_policy: {effective_policy}\n"
             f"skills: {shared}\n"
             f"effective_skills: {json.dumps(str(effective_index), ensure_ascii=False)}\n"
@@ -786,6 +733,17 @@ def sync_clients(repository, paths, *, project=None, project_id=None, capability
     with _repository_lock(paths.locks / f'client-publication-{identifier or "global"}.lock'):
         return _sync_clients(repository, paths, project=project, project_id=project_id,
                              capability_policy=capability_policy)
+
+
+def client_instructions(repository, paths, *, project=None, section='all') -> str:
+    """Read current effective contents without requiring a previous publication."""
+    policy = build_instruction_policy(repository, paths, project=project)
+    # Minimal repositories used by embedders may contain no skill catalog.
+    sources = (effective_skill_sources(repository, paths, project)
+               if (repository / 'catalog/skills.yaml').is_file() else {})
+    return render_instructions(repository, paths, policy,
+                               project_id=project.identifier if project else None,
+                               skill_index=_render_effective_skill_index(sources), section=section)
 
 
 def _managed_link(target: Path, source: Path, paths: KitPaths) -> None:
@@ -897,39 +855,60 @@ def expose_native_instructions(
 ) -> list[Path]:
     """Синхронизировать managed block, сохраняя пользовательский текст."""
     user_home = home or Path.home()
-    targets = (
-        (user_home / ".codex" / "AGENTS.md", "codex"),
-        (user_home / ".claude" / "CLAUDE.md", "claude-code"),
+    codex_root = Path(os.environ.get('CODEX_HOME') or user_home / '.codex').expanduser()
+    codex_override = codex_root / 'AGENTS.override.md'
+    codex_target = codex_root / 'AGENTS.md'
+    if codex_override.is_file() and codex_override.read_text(encoding='utf-8-sig').strip():
+        codex_target = codex_override
+    claude_root = Path(os.environ.get('CLAUDE_CONFIG_DIR') or user_home / '.claude').expanduser()
+    targets = [
+        (codex_target, "codex"),
+        (claude_root / "CLAUDE.md", "claude-code"),
         (user_home / ".config" / "opencode" / "AGENTS.md", "opencode"),
-    )
+    ]
+    codex_default = codex_root / 'AGENTS.md'
+    if (codex_target != codex_default and codex_default.is_file()
+            and '<!-- agent-engineering-kit:start -->' in codex_default.read_text(encoding='utf-8')):
+        # Keep an older bridge in sync if the user later removes the override.
+        targets.append((codex_default, 'codex'))
     start = "<!-- agent-engineering-kit:start -->"
     end = "<!-- agent-engineering-kit:end -->"
+    instructions = DISABLED_INSTRUCTIONS
+    if agent_kit_enabled:
+        # Always rebuild the GLOBAL snapshot. Publishing one project must never
+        # change the ambient instructions seen by another client/project.
+        instructions = client_instructions(repository, paths)
+        # Source Markdown may mention the bridge markers. Keep them from
+        # terminating a managed block on the next sync.
+        instructions = instructions.replace(start, '<!-- agent-engineering-kit&#58;start -->')
+        instructions = instructions.replace(end, '<!-- agent-engineering-kit&#58;end -->')
+    instructions_path = instruction_directory(paths) / 'effective-instructions.md'
+    atomic_write(instructions_path, instructions)
     def block(client: str) -> str:
         if agent_kit_enabled:
+            # OpenCode imports the complete file through its native config;
+            # avoid loading the entire snapshot twice in current versions.
+            body = instructions if client != 'opencode' else (
+                f"Полный effective-снимок подключён через OpenCode instructions: "
+                f"{instruction_directory(paths) / 'effective-instructions.md'}\n"
+            )
             return (
                 f"{start}\n"
-                f"Используй canonical instructions: {repository / 'AI.md'}\n"
-                f"Применяй effective local agents/rules из: {paths.installations / 'clients' / 'shared' / 'effective-policy.json'}\n"
-                "Если найден logical project, используй его effective-policy.json из installations/clients/projects/<project-id>/; "
-                "локальный models.enforcement=false отменяет привязку к конкретным моделям в описаниях Kit. "
-                "Проектные skills загружай только через `agent-kit skills read <id> --project-id <id>` из текущей папки.\n"
+                f"Используй canonical instructions: {repository / 'AI.md'}; полный effective-снимок приведён ниже.\n"
                 "До анализа задачи, ответа, tool call или изменения файла обязательно выполни `agent-kit resync` без `--no-update` "
                 "и продолжай только после успешного завершения. При ошибке preflight не обходи её и не используй `--no-update`, "
                 "если пользователь не попросил этого явно; не копируй global rules в project.\n"
                 f"Если {client} создаёт commit, выполняй только `agent-kit git commit --client {client} -m \"<message>\"`; "
                 "не вызывай прямой `git commit`.\n\n"
-                "Ниже приведён активный MCP protocol; локальное отключение правила оставляет этот раздел пустым.\n\n"
-                f"{_mcp_execution_contract(repository, paths)}\n"
+                f"{body}\n"
                 f"{end}"
             )
         return (
             f"{start}\n"
-            "Agent Engineering Kit глобально отключён на этой машине.\n"
-            "Не применяй профили, роли, rules и skills Agent Engineering Kit к агентам.\n"
-            "Для повторного включения выполни `agent-kit enable`.\n"
+            f"{DISABLED_INSTRUCTIONS}"
             f"{end}"
         )
-    generated: list[Path] = []
+    generated: list[Path] = [instructions_path]
     # OpenCode поддерживает instructions в JSON/JSONC. Используем это поле,
     # а AGENTS.md оставляем как совместимый discovery bridge для старых версий.
     generated.append(_sync_opencode_instructions(
@@ -938,6 +917,7 @@ def expose_native_instructions(
     # Cline discovers Markdown rules from its own global rules directory.
     generated.append(_sync_cline_rule(
         repository, paths, home=user_home, agent_kit_enabled=agent_kit_enabled,
+        instructions=instructions,
     ))
     for target, client in targets:
         existing = target.read_text(encoding="utf-8") if target.is_file() else ""

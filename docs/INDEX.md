@@ -1,5 +1,7 @@
 # Индекс документации agent-engineering-kit
 
+- [Доставка полного содержимого инструкций клиентам и изоляция проектов](wiki/Client-instructions.md).
+
 - [Автообновление env-файлов через bootstrap и resync](runbooks/repository-env-sync.md).
 
 - [Credentials Python-скриптов skills: общий файл, helper и профили](runbooks/skill-credentials.md).
