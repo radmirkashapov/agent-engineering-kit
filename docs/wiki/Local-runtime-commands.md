@@ -52,4 +52,4 @@ agent-kit resync --no-update
 
 Init устанавливает post-commit/post-checkout/post-merge hooks, если соответствующий hook свободен или уже управляется Kit. Пользовательские hooks сохраняются. Resync повторяет проверку изменившегося проекта, поэтому работает как резервная точка запуска. Индексация выполняется фоновым Python-процессом, не отменяет commit при ошибке и сохраняет результат в `<data>/projects/<id>/state/memory-result-<root-hash>.json`.
 
-При проблеме проверьте этот результат и выполните `agent-kit project memory-refresh`. Отсутствующий MCP означает SKIPPED, а не построенный индекс. На машине должны быть доступны исполнительные файлы MCP и agent-kit в PATH Git hooks. Git for Windows запускает эти hooks через sh; bootstrap для Windows остаётся PowerShell-установщиком.
+При проблеме проверьте этот результат и выполните `agent-kit project memory-refresh`. Отсутствующий MCP означает SKIPPED, а не построенный индекс. На машине должны быть доступны исполнительные файлы MCP и agent-kit в PATH Git hooks. Git for Windows запускает эти hooks через sh; для установки Windows доступны сценарий PowerShell и `bootstrap\install.bat` для командной строки без PowerShell.

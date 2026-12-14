@@ -17,6 +17,47 @@ from agent_engineering_kit.override_service import OverrideScope, set_component_
 from conftest import write_yaml
 
 
+@pytest.mark.parametrize('missing_bash', [False, True])
+def test_windows_pinned_release_uses_git_bash_without_powershell(tmp_path, monkeypatch, missing_bash):
+    repository = Path(__file__).resolve().parents[1]
+    paths = KitPaths(repository, tmp_path / 'data', tmp_path / 'runtime', tmp_path / 'projects', tmp_path / 'overrides')
+    git = tmp_path / 'Git with spaces/cmd/git.exe'
+    bash = git.parent.parent / 'bin/bash.exe'
+    git.parent.mkdir(parents=True)
+    git.touch()
+    if not missing_bash:
+        bash.parent.mkdir()
+        bash.touch()
+    monkeypatch.setattr('agent_engineering_kit.mcp_manager.platform.system', lambda: 'Windows')
+    monkeypatch.setattr('agent_engineering_kit.executables.shutil.which', lambda command: str(git) if command == 'git' else None)
+    item, lock = next((item, lock) for item, lock in resolve_desired(repository, 'mcp') if item['id'] == 'codebase-memory')
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        if command[:2] == ['git', 'clone']:
+            source = Path(command[-1])
+            source.mkdir()
+            (source / 'install.sh').touch()
+        elif command[0] == str(bash):
+            (manager.component_root('codebase-memory') / 'bin/codebase-memory-mcp.exe').touch()
+        return CommandResult(tuple(command), 0, lock.version if command[-1] == '--version' else '', '')
+
+    manager = McpManager(repository, paths, runner=run)
+    monkeypatch.setattr(manager, 'desired', lambda *_args, **_kwargs: [(item, lock)])
+    result = manager.install()
+    assert result.ok is not missing_bash
+    assert all(command[0] not in {'powershell', 'pwsh'} for command, _ in calls)
+    if missing_bash:
+        assert any('Git Bash' in entry.message for entry in result.diagnostics)
+        assert not any(command[:2] == ['git', 'clone'] for command, _ in calls)
+    else:
+        command, kwargs = next((command, kwargs) for command, kwargs in calls if command[0] == str(bash))
+        assert command[1].endswith('/install.sh')
+        assert command[2:] == ['--dir', (manager.component_root('codebase-memory') / 'bin').as_posix(), '--skip-config']
+        assert kwargs['env']['CBM_DOWNLOAD_URL'].endswith('/' + lock.version)
+
+
 def test_managed_mcp_does_not_fall_back_to_unmanaged_path(tmp_path: Path, monkeypatch) -> None:
     repository = Path(__file__).resolve().parents[1]
     data = tmp_path / "data"

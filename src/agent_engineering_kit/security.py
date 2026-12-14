@@ -11,7 +11,7 @@ from .schema import validate_instance
 
 
 SECRET_ASSIGNMENT = re.compile(r"(?i)(token|secret|password|api[_-]?key)\s*[:=]\s*['\"]?[A-Za-z0-9_./+=-]{16,}")
-TEXT_SUFFIXES = {".md", ".yaml", ".yml", ".json", ".toml", ".sh", ".ps1", ".py"}
+TEXT_SUFFIXES = {".md", ".yaml", ".yml", ".json", ".toml", ".sh", ".ps1", ".bat", ".py"}
 
 
 def validate_security(repository: Path) -> ValidationResult:

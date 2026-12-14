@@ -1,6 +1,6 @@
 # Автообновление env-файлов Kit
 
-Оба bootstrap (`bootstrap/install.sh`, `bootstrap/install.ps1`) и `agent-kit resync` используют один `sync_repository_env`. Источники выбираются из канонического checkout Kit, а не текущего cwd продуктового проекта.
+Все установщики (`bootstrap/install.sh`, `bootstrap/install.ps1`, `bootstrap/install.bat`) и `agent-kit resync` используют один `sync_repository_env`. Источники выбираются из канонического checkout Kit, а не текущего cwd продуктового проекта. Вариант BAT выполняет шаги через Python без запуска PowerShell; порядок импорта и поведение при ошибках сохраняются.
 
 | Source в checkout Kit | Назначение |
 |---|---|

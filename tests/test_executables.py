@@ -7,6 +7,7 @@ from agent_engineering_kit.executables import managed_executable
 from agent_engineering_kit.mcp_manager import McpManager
 from agent_engineering_kit.paths import KitPaths
 from agent_engineering_kit.security_tools import SecurityToolManager
+from agent_engineering_kit.errors import AgentKitError
 
 
 @pytest.mark.parametrize("command", ["gitleaks", "semgrep", "skillevaluator", "skillspector", "bumblebee", "uvx", "docker", "scanner.v2", "scanner.exe"])
@@ -31,3 +32,19 @@ def test_posix_does_not_infer_exe_and_windows_prefers_exe(tmp_path, monkeypatch)
     assert managed_executable(tmp_path, "scanner.v2") == plain
     monkeypatch.setattr(executables.platform, "system", lambda: "Windows")
     assert managed_executable(tmp_path, "scanner.v2") == exe
+
+
+def test_windows_git_bash_is_resolved_from_git_distribution(tmp_path, monkeypatch):
+    root = tmp_path / 'Git with spaces'
+    git = root / 'cmd/git.exe'
+    bash = root / 'bin/bash.exe'
+    git.parent.mkdir(parents=True)
+    bash.parent.mkdir(parents=True)
+    git.touch()
+    bash.touch()
+    monkeypatch.setattr(executables.shutil, 'which', lambda command: str(git) if command == 'git' else 'WSL bash.exe')
+    assert executables.windows_git_bash() == bash
+    bash.unlink()
+    from agent_engineering_kit.process import CommandResult
+    with pytest.raises(AgentKitError, match='Git Bash'):
+        executables.windows_git_bash(runner=lambda command, **_kwargs: CommandResult(tuple(command), 0, str(root / 'mingw64/libexec/git-core'), ''))
