@@ -14,6 +14,8 @@ servers:
       repository: https://github.com/DeusData/codebase-memory-mcp.git
     installation:
       type: pinned-release-installer
+      # Закреплённый POSIX installer поддерживает Windows через Git Bash.
+      windows_shell: git-bash
       scripts:
         posix: install.sh
         windows: install.ps1

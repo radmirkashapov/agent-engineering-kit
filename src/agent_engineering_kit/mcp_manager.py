@@ -16,6 +16,7 @@ from .catalog import LockedComponent, resolve_desired
 from .component_state import Lifecycle, read_state, write_state
 from .definitions import url_contains_credentials
 from .errors import AgentKitError
+from .executables import windows_git_bash
 from .mcp_endpoint import resolved_endpoint
 from .io import load_yaml
 from .mcp_credentials import McpCredentialStore
@@ -313,17 +314,26 @@ class McpManager:
                         result.error("mcp-install", f"{identifier}: установленная version не совпадает с lock")
                         continue
             elif installation["type"] == "pinned-release-installer":
+                windows = platform.system() == "Windows"
+                git_bash = windows and installation.get('windows_shell') == 'git-bash'
+                try:
+                    shell = str(windows_git_bash(runner=self.runner)) if git_bash else 'bash'
+                except AgentKitError as error:
+                    write_state(self.paths, 'mcp', identifier, Lifecycle.ERROR, revision=lock.revision, reason=str(error))
+                    result.error('mcp-install', f'{identifier}: {error}')
+                    continue
                 candidate = self.paths.state / "candidates" / "mcp" / f"{identifier}-{uuid.uuid4().hex}"
                 candidate.parent.mkdir(parents=True, exist_ok=True)
                 cloned = self.runner(["git", "clone", "--quiet", "--no-checkout", item["source"]["repository"], str(candidate)])
                 checked_out = self.runner(["git", "checkout", "--quiet", "--detach", lock.revision], cwd=candidate) if cloned.ok else cloned
-                windows = platform.system() == "Windows"
-                script_name = installation["scripts"]["windows" if windows else "posix"]
+                script_name = installation["scripts"]["windows" if windows and not git_bash else "posix"]
                 script = candidate / script_name
                 root = self.component_root(identifier)
                 (root / "bin").mkdir(parents=True, exist_ok=True)
                 environment = {"CBM_DOWNLOAD_URL": installation["download_base"].replace("{version}", lock.version)}
-                install_command = (["powershell", "-ExecutionPolicy", "Bypass", "-File", str(script), "--dir", str(root / "bin"), "--skip-config"] if windows else ["bash", str(script), "--dir", str(root / "bin"), "--skip-config"])
+                install_command = (["powershell", "-ExecutionPolicy", "Bypass", "-File", str(script), "--dir", str(root / "bin"), "--skip-config"]
+                                   if windows and not git_bash else
+                                   [shell, script.as_posix(), "--dir", (root / "bin").as_posix(), "--skip-config"])
                 completed = self.runner(install_command, env=environment) if checked_out.ok and script.is_file() else checked_out
                 executable = self.executable(item)
                 if not completed.ok or not executable:

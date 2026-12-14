@@ -77,7 +77,7 @@ export PATH="$(python3 -m site --user-base)/bin:$PATH"
 agent-kit doctor
 ```
 
-Для Bash используйте `~/.bashrc` вместо `~/.zshrc`. На Windows запустите `bootstrap\install.ps1` из PowerShell.
+Для Bash используйте `~/.bashrc` вместо `~/.zshrc`. На Windows запустите `bootstrap\install.ps1` из PowerShell либо `bootstrap\install.bat` из `cmd`, если сценарии PowerShell ограничены политикой безопасности. Второй вариант использует Python напрямую и не меняет ограничения системы.
 
 ## 3. Корпоративная конфигурация
 

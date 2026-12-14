@@ -23,7 +23,7 @@
 | Зависимость | Для чего нужна | Установка |
 |---|---|---|
 | Python 3.10+ и pip | CLI Kit и установка пакета | [Python](https://www.python.org/downloads/) |
-| Git | Checkout Kit, внешние пакеты, обновления | [Git](https://git-scm.com/downloads) |
+| Git; на Windows — Git for Windows с Git Bash | Checkout Kit, внешние пакеты, обновления; установка Codebase Memory без PowerShell | [Git](https://git-scm.com/downloads) |
 | Go | Сборка закреплённого Gitleaks и включённого Bumblebee; в CI используется Go 1.25.x | [Go](https://go.dev/doc/install) |
 | uv | Изолированная установка Python security tools и запуск uv/uvx MCP | [uv](https://docs.astral.sh/uv/getting-started/installation/) |
 | Node.js LTS, npm и npx | MCP с установкой/запуском через npm/npx | [Node.js](https://nodejs.org/en/download) |
@@ -93,7 +93,7 @@ agent-kit help
 
 ### Windows PowerShell
 
-`bootstrap/install.sh` не запускается нативно в Windows. Для обычного Windows PowerShell используйте PowerShell-скрипт из корня полного Git checkout; Bash-вариант допустим только в WSL или Git Bash.
+`bootstrap/install.sh` не запускается нативно в Windows. Для обычного Windows PowerShell используйте PowerShell-скрипт из корня полного Git checkout; Bash-вариант допустим только в WSL или Git Bash. Если запуск `.ps1` ограничен политикой безопасности, используйте вариант через `cmd` ниже.
 
 В native Windows Bumblebee по умолчанию выключен: для обычного bootstrap WSL2 не нужен. Остальные средства безопасности, включая Gitleaks, продолжают устанавливаться и проверяться. Doctor показывает Bumblebee как `DISABLED`, а `security scan` явно отмечает пропуск инвентаризации проекта; это не отключает проверку skills через SkillSpector.
 
@@ -119,6 +119,31 @@ agent-kit validate --ci
 agent-kit doctor
 agent-kit help
 ```
+
+### Windows через cmd без PowerShell
+
+Установщик `bootstrap\install.bat` запускает Python-помощник из того же полного checkout. Он не вызывает PowerShell и не меняет политики безопасности. Требуются разрешённые `cmd.exe`, `Python 3.10+` с `pip` и `Git for Windows` с компонентом `Git Bash`, а также остальные зависимости из таблицы быстрого старта. Не переносите один BAT-файл отдельно от репозитория.
+
+Для новой установки откройте `cmd` в корне checkout и подготовьте локальные файлы:
+
+```bat
+copy mcp-creds.example.env mcp-creds.env
+copy model-creds.example.env model-creds.env
+copy skills-creds.example.env skills-creds.env
+copy kit-settings.example.env kit-settings.env
+notepad mcp-creds.env
+notepad model-creds.env
+notepad skills-creds.env
+notepad kit-settings.env
+bootstrap\install.bat
+agent-kit resync --no-update
+agent-kit validate --ci
+agent-kit doctor
+```
+
+При повторной установке сохраните существующие env-файлы и запустите только `bootstrap\install.bat`. Порядок такой же, как у `.ps1`: проверка Git checkout, установка пакета в пользовательский Python, атомарная регистрация пути, импорт всех поддерживаемых env-файлов, синхронизация моделей и применение настроек через `resync --no-update`, если найден `kit-settings.env`. При ошибке следующие шаги не выполняются, возвращается ненулевой код. Пути с пробелами и кириллицей поддерживаются. Для последующей работы запускайте команды `agent-kit` напрямую: оболочки `.ps1` не обязательны.
+
+При установке Codebase Memory полная синхронизация использует закреплённый `.sh` через оболочку из Git for Windows. Этот установщик поддерживает нативную Windows и сохраняет проверку контрольных сумм релиза; PowerShell и WSL для него не нужны. Набор находит именно Git Bash, а не одноимённый системный запускатель WSL. Если установлена сокращённая версия Git без Bash, установите полный Git for Windows с этим компонентом.
 
 После установки откройте новый чат клиента. Синхронизация публикует полный текст включённых правил, соглашений и ролей; проверить содержимое для текущей папки можно командой `agent-kit instructions --section rules`. Навыки остаются в нативных каталогах клиента. Для Claude Desktop добавьте собранный документ в инструкции проекта вручную. Подробнее — [доставка инструкций](docs/wiki/Client-instructions.md).
 
@@ -283,6 +308,8 @@ agent-kit resync --no-update
 agent-kit validate --ci
 agent-kit doctor
 ```
+
+Если сценарии PowerShell запрещены, из корня checkout в `cmd` выполните `bootstrap\install.bat`, затем те же команды `agent-kit`. Установщик использует Python напрямую и не требует изменения политики запуска сценариев.
 
 Bootstrap устанавливает Python CLI и атомарно записывает абсолютный путь текущего checkout в `<data>/state/repository-path`. Поэтому один и тот же сценарий подходит и для оригинального GitHub, и для корпоративной копии в GitLab: источником manifests становится репозиторий, из которого запущен bootstrap. После перемещения checkout либо переключения на другую корпоративную копию запустите bootstrap ещё раз.
 

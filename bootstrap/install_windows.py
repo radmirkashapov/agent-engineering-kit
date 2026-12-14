@@ -1,0 +1,86 @@
+"""Windows bootstrap for CMD. Uses only Python's standard library."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+class InstallError(Exception):
+    def __init__(self, message: str, returncode: int = 1):
+        super().__init__(message)
+        self.returncode = returncode
+
+
+def _register_repository(repository: Path, data: Path) -> None:
+    state = data / 'state'
+    state.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='w', encoding='utf-8', newline='\n', dir=state,
+            prefix='repository-path.', suffix='.tmp', delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(str(repository) + '\n')
+        os.replace(temporary, state / 'repository-path')
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def install(repository: Path, *, environment=None, runner=None) -> None:
+    repository = repository.resolve()
+    environment = dict(os.environ if environment is None else environment)
+    # This invocation installs the selected checkout, even if a different Kit
+    # repository was temporarily configured in the calling terminal.
+    environment['AGENT_KIT_REPOSITORY'] = str(repository)
+    runner = runner or subprocess.run
+    git = runner(['git', '-C', str(repository), 'rev-parse', '--show-toplevel'],
+                 env=environment, capture_output=True, text=True, encoding='utf-8', check=False)
+    if git.returncode or not git.stdout.strip() or Path(git.stdout.strip()).resolve() != repository:
+        raise InstallError('Run bootstrap/install.bat from a complete Git checkout, not a ZIP archive or nested copy.')
+
+    def run(arguments: list[str], stage: str) -> None:
+        result = runner([sys.executable, '-m', *arguments], env=environment, cwd=repository, check=False)
+        if result.returncode:
+            raise InstallError(f'{stage} failed; installation stopped.', result.returncode)
+
+    # Never replace the registered checkout when package installation fails.
+    run(['pip', 'install', '--user', str(repository)], 'Python package installation')
+    data = Path(environment.get('AGENT_KIT_DATA_HOME') or (
+        Path(environment['LOCALAPPDATA']) / 'agent-engineering-kit'
+        if environment.get('LOCALAPPDATA') else Path.home() / 'AppData/Local/agent-engineering-kit'
+    )).expanduser().resolve()
+    _register_repository(repository, data)
+
+    run(['agent_engineering_kit.repository_env', str(repository)], 'Kit env synchronization')
+    run(['agent_engineering_kit.cli', 'models', 'sync'], 'Client model synchronization')
+    if (repository / 'kit-settings.env').is_file() or (data / 'kit-settings.env').is_file():
+        run(['agent_engineering_kit.cli', 'resync', '--no-update'], 'Kit settings synchronization')
+
+    print(f'agent-kit installed. Canonical repository: {repository}')
+    print('If you move the checkout, run bootstrap/install.bat again.')
+    print('Run: agent-kit resync --no-update; agent-kit validate --ci; agent-kit doctor')
+
+
+def main() -> int:
+    if sys.version_info < (3, 10):
+        print('ERROR: agent-kit requires Python 3.10 or newer.', file=sys.stderr)
+        return 1
+    try:
+        install(Path(__file__).resolve().parent.parent)
+    except InstallError as error:
+        print(f'ERROR: {error}', file=sys.stderr)
+        return error.returncode
+    except (OSError, UnicodeError) as error:
+        print(f'ERROR: Windows bootstrap could not access a required program or file: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
