@@ -88,14 +88,19 @@ VALIDATORS = {
 
 
 def validate(repository: Path, paths: KitPaths, target: str = "all", *, include_local: bool = True,
-             require_gitleaks: bool | None = None) -> ValidationResult:
+             require_gitleaks: bool | None = None, run_gitleaks: bool = True) -> ValidationResult:
     result = ValidationResult()
     names = VALIDATORS if target == "all" else {target: VALIDATORS[target]}
     for name, validator in names.items():
         try:
-            checked = (validate_git_hygiene(repository, paths, require_gitleaks=require_gitleaks)
-                       if name == "git-hygiene" and require_gitleaks is not None
-                       else validator(repository, paths, include_local))
+            if name == "git-hygiene":
+                checked = validate_git_hygiene(
+                    repository, paths,
+                    require_gitleaks=not include_local if require_gitleaks is None else require_gitleaks,
+                    run_gitleaks=run_gitleaks,
+                )
+            else:
+                checked = validator(repository, paths, include_local)
             for item in checked.diagnostics:
                 result.add(item.severity, item.check, redact_url(item.message))
         except Exception as error:

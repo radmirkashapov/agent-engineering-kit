@@ -31,6 +31,8 @@
 
 Gitleaks, SkillEvaluator, SkillSpector, Semgrep и поддерживаемый платформой Bumblebee вручную не устанавливайте: `resync` / `agent-kit security install` ставят закреплённые версии в private installations Kit. Глобальный Gitleaks из `PATH` не заменяет managed binary. Для Python security tools каталог запрашивает Python 3.13; `uv` может загрузить его автоматически — [управление Python](https://docs.astral.sh/uv/guides/install-python/).
 
+Сбой установки средств безопасности не прерывает bootstrap и `resync`: настройка клиентов продолжается с `WARNING` и кодом возврата 0, если остальные шаги успешны. Без проверенного Gitleaks сканирование истории и staged patch откладывается; проверки имён файлов и staged regex выполняются всегда. Пока недоступен хотя бы один из четырёх сканеров проверки skills, обновление внешних пакетов и project-skills откладывается: доступны first-party, локальные и ранее проверенные версии. Непроверенные версии не активируются. Причины доступны через `python -m agent_engineering_kit.cli security status`; после исправления зависимостей повторите `python -m agent_engineering_kit.cli resync --no-update`. Явные `security install`, `security scan`, `doctor` и `validate --ci` продолжают сообщать об ошибках ненулевым кодом. Обнаруженные секреты, некорректная конфигурация и ошибки других шагов по-прежнему останавливают resync.
+
 Нужен сетевой доступ к Git-источникам, PyPI, npm и Go module/toolchain downloads либо настроенным корпоративным зеркалам. Bootstrap не устанавливает перечисленные системные зависимости и не меняет системный `PATH`.
 
 Проверка Linux/macOS:

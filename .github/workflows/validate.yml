@@ -54,7 +54,7 @@ jobs:
       - name: Установить зависимости проверок
         run: python -m pip install -e ".[dev]"
       - name: Проверить установщик без PowerShell
-        run: python -m pytest -q tests/test_windows_bootstrap.py tests/test_executables.py tests/test_mcp_manager.py::test_windows_pinned_release_uses_git_bash_without_powershell
+        run: python -m pytest -q tests/test_windows_bootstrap.py tests/test_executables.py tests/test_mcp_manager.py::test_windows_pinned_release_uses_git_bash_without_powershell tests/test_resync.py::test_missing_security_does_not_block_clients_or_activate_unchecked_skills
 
   windows-security:
     runs-on: windows-latest

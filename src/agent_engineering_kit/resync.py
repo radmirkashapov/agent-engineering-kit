@@ -31,9 +31,10 @@ from .policy import effective_policy as resolve_effective_policy
 from .project_skills import ProjectSkillRepositoryManager
 from .projects import LogicalProject
 from .overrides import validate_overrides
-from .security_tools import SecurityToolManager
+from .security_tools import SKILL_SECURITY_TOOLS, SecurityToolManager
 from .sync import revision, update_repository
 from .repository_env import sync_repository_env
+from .redaction import redact_diagnostic
 from .validation import validate
 
 
@@ -105,24 +106,43 @@ def resync(
     # Static checks still run before installation. A clean machine cannot yet
     # require the scanner that this operation is about to install.
     repository_validation = validate(repository, paths, "all", include_local=False,
-                                     require_gitleaks=False if install_security else None)
+                                     require_gitleaks=False, run_gitleaks=False)
     if not repository_validation.ok:
         messages = "; ".join(item.message for item in repository_validation.diagnostics if item.severity == "ERROR")
         raise AgentKitError(f"Resync остановлен repository validation: {messages}")
     env_imports = sync_repository_env(repository, paths, project=project)
     security_manager = SecurityToolManager(repository, paths, project_id=project.identifier if project else None)
+    warnings: list[str] = []
     if install_security:
-        security_result = security_manager.install(force=force)
-        if not security_result.ok:
-            messages = "; ".join(item.message for item in security_result.diagnostics if item.severity == "ERROR")
-            raise AgentKitError(f"Resync остановлен security installation: {messages}")
+        try:
+            security_result = security_manager.install(force=force)
+        except (AgentKitError, OSError) as error:
+            warnings.append("Security installation: " + redact_diagnostic(str(error)))
+        else:
+            warnings.extend(
+                "Security installation: " + redact_diagnostic(item.message)
+                for item in getattr(security_result, "diagnostics", []) if item.severity in {"ERROR", "WARNING"}
+            )
+    security_state = security_manager.status()
+    if any(item["id"] == "gitleaks" and item["status"] == Lifecycle.ACTIVE.value for item in security_state):
         scanned = validate(repository, paths, "git-hygiene", include_local=False)
         if not scanned.ok:
             messages = "; ".join(item.message for item in scanned.diagnostics if item.severity == "ERROR")
             raise AgentKitError(f"Resync остановлен repository security validation: {messages}")
-    security_state = security_manager.status()
+    else:
+        warnings.append("Managed Gitleaks недоступен или не проверен: сканирование Git history/staged patch "
+                        "не выполнено; filename и staged regex checks выполнены")
+    unavailable = [item["id"] for item in security_state
+                   if item["id"] in SKILL_SECURITY_TOOLS
+                   and item["status"] != Lifecycle.ACTIVE.value]
+    deferred = "Обновление внешних skills и project-skills отложено: недоступны проверенные " + ", ".join(unavailable)
+    if unavailable:
+        warnings.append(deferred)
 
-    project_status = ProjectSkillRepositoryManager(repository, paths, project).resync() if project else None
+    project_status = None
+    if project:
+        project_manager = ProjectSkillRepositoryManager(repository, paths, project)
+        project_status = project_manager.defer(deferred) if unavailable else project_manager.resync()
     project_skills = project_status.as_dict() if project_status else None
 
     try:
@@ -143,9 +163,13 @@ def resync(
         raise AgentKitError(f"Resync остановлен local overrides validation: {messages}")
 
     skill_manager = ExternalSkillManager(repository, paths, project_id=project.identifier if project else None)
-    skill_state = skill_manager.resync(force=force)
+    if unavailable:
+        skill_state = [item for item in skill_manager.list()
+                       if item.get("source") not in {"first-party", "local-override"}]
+    else:
+        skill_state = skill_manager.resync(force=force)
     blocked = [item["id"] for item in skill_state if item.get("status") != Lifecycle.ACTIVE.value]
-    if blocked:
+    if blocked and not unavailable:
         raise AgentKitError(f"Resync остановлен: external skills не ACTIVE: {', '.join(blocked)}")
 
     capability_resolution = resolve_effective_policy(repository, paths, project)
@@ -261,6 +285,6 @@ def resync(
         current_revision, security_state, skill_state, mcp_state,
         [str(path) for path in generated], changed, incomplete, project_skills,
         docker_mcp_skipped=docker_mcp_skipped,
-        warnings=[item.message for item in getattr(mcp_result, 'diagnostics', []) if item.severity == 'WARNING'],
+        warnings=warnings + [item.message for item in getattr(mcp_result, 'diagnostics', []) if item.severity == 'WARNING'],
         env_imports=env_imports,
     )

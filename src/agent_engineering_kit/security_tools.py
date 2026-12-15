@@ -25,6 +25,7 @@ from .wsl_bumblebee import WslBumblebee
 
 
 Runner = Callable[..., CommandResult]
+SKILL_SECURITY_TOOLS = ("skill-evaluator", "skillspector", "semgrep", "gitleaks")
 
 
 def _sha256(path: Path) -> str:
@@ -237,9 +238,8 @@ class SecurityToolManager:
     def validate_skill(self, skill_root: Path) -> tuple[bool, list[dict[str, Any]]]:
         desired = {item["id"]: item for item, _ in self.desired()}
         evidence: list[dict[str, Any]] = []
-        required = ("skill-evaluator", "skillspector", "semgrep", "gitleaks")
         status_by_id = {item["id"]: item for item in self.status()}
-        missing = [identifier for identifier in required if status_by_id.get(identifier, {}).get("status") != Lifecycle.ACTIVE.value]
+        missing = [identifier for identifier in SKILL_SECURITY_TOOLS if status_by_id.get(identifier, {}).get("status") != Lifecycle.ACTIVE.value]
         if missing:
             return False, [{"check": "security-tools", "status": "INCOMPLETE", "missing_or_unverified": missing}]
 

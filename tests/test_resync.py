@@ -428,7 +428,7 @@ def test_first_resync_installs_security_before_requiring_gitleaks(monkeypatch, r
     def validate(_repo, _paths, target="all", **kwargs):
         result = ValidationResult()
         if target == "all":
-            assert kwargs == {"include_local": False, "require_gitleaks": False}
+            assert kwargs == {"include_local": False, "require_gitleaks": False, "run_gitleaks": False}
             assert "security-install" not in env.calls
         else:
             assert target == "git-hygiene"
@@ -440,6 +440,8 @@ def test_first_resync_installs_security_before_requiring_gitleaks(monkeypatch, r
         return result
 
     monkeypatch.setattr(resync_module, "validate", validate)
+    monkeypatch.setattr(resync_module.SecurityToolManager, "status",
+                        lambda *_: [{"id": "gitleaks", "status": "ACTIVE"}])
     monkeypatch.setattr(resync_module, "sync_client_models", lambda *_: None)
     if scanner_passes:
         resync(env.repository, env.paths, update_kit=False)
@@ -448,6 +450,77 @@ def test_first_resync_installs_security_before_requiring_gitleaks(monkeypatch, r
         with pytest.raises(AgentKitError, match="repository security validation"):
             resync(env.repository, env.paths, update_kit=False)
         assert "external-skills" not in env.calls and "clients" not in env.calls
+
+
+@pytest.mark.parametrize("failure", ["result", "exception", "skip-install"])
+def test_missing_security_does_not_block_clients_or_activate_unchecked_skills(
+    monkeypatch, resync_environment, capsys, failure,
+):
+    env = resync_environment
+    result = ValidationResult()
+    result.error("security", "gitleaks: install failed")
+    statuses = [{"id": identifier, "status": "NOT_INSTALLED"}
+                for identifier in ("gitleaks", "skill-evaluator", "skillspector", "semgrep")]
+    monkeypatch.setattr(resync_module.SecurityToolManager, "status", lambda *_: statuses)
+
+    def install(*_args, **_kwargs):
+        if failure == "exception":
+            raise OSError("installer unavailable")
+        return result
+
+    monkeypatch.setattr(resync_module.SecurityToolManager, "install", install)
+    previous = [{"id": "verified", "source": "https://example.invalid/skills.git", "status": "ACTIVE"},
+                {"id": "new", "source": "https://example.invalid/new.git", "status": "NOT_INSTALLED"}]
+    monkeypatch.setattr(resync_module.ExternalSkillManager, "list", lambda *_: previous)
+    monkeypatch.setattr(resync_module, "sync_client_models", lambda *_: None)
+    project_status = SimpleNamespace(as_dict=lambda: {"state": "STALE", "active_revision": "old"})
+
+    class ProjectSkills:
+        def __init__(self, *_args):
+            pass
+
+        def defer(self, reason):
+            assert "gitleaks" in reason
+            env.calls.append("project-skills-deferred")
+            return project_status
+
+        def resync(self):
+            pytest.fail("Project packages cannot update without verified scanners")
+
+    monkeypatch.setattr(resync_module, "ProjectSkillRepositoryManager", ProjectSkills)
+    report = resync(env.repository, env.paths, project=env.project, update_kit=False,
+                    install_security=failure != "skip-install")
+
+    assert "mcp" in env.calls and "clients" in env.calls and "native-skills" in env.calls
+    assert "external-skills" not in env.calls
+    assert report.security == statuses and report.skills == previous
+    assert report.project_skills == project_status.as_dict()
+    assert any("не выполнено" in message for message in report.warnings)
+    assert any("отложено" in message for message in report.warnings)
+    if failure != "skip-install":
+        assert any("Security installation" in message for message in report.warnings)
+    manifest = json.loads((env.paths.state / "effective-environment.json").read_text())
+    assert manifest["security"] == statuses and manifest["skills"] == previous
+    _print_resync_report(report)
+    assert "WARNING" in capsys.readouterr().out
+
+
+def test_only_failed_optional_tool_does_not_defer_skill_updates(monkeypatch, resync_environment):
+    env = resync_environment
+    monkeypatch.setattr(resync_module.SecurityToolManager, "status", lambda *_: [
+        {"id": identifier, "status": "ACTIVE"}
+        for identifier in ("gitleaks", "skill-evaluator", "skillspector", "semgrep")
+    ] + [{"id": "bumblebee", "status": "ERROR"}])
+    result = ValidationResult()
+    result.error("security", "bumblebee: install failed")
+    monkeypatch.setattr(resync_module.SecurityToolManager, "install", lambda *_args, **_kwargs: result)
+    monkeypatch.setattr(resync_module, "sync_client_models", lambda *_: None)
+
+    report = resync(env.repository, env.paths, update_kit=False)
+
+    assert "external-skills" in env.calls and "clients" in env.calls
+    assert any("bumblebee" in message for message in report.warnings)
+    assert not any("отложено" in message for message in report.warnings)
 
 
 def test_resync_registers_client_models_after_client_adapters(monkeypatch, resync_environment) -> None:

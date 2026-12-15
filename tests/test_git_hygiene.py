@@ -92,6 +92,19 @@ def test_clean_repository_passes(repository: Path) -> None:
     assert validate_git_hygiene(repository).ok
 
 
+def test_static_preflight_skips_broken_binary_and_still_rejects_secrets(repository, tmp_path, monkeypatch):
+    from agent_engineering_kit.paths import KitPaths
+    from agent_engineering_kit.security_tools import SecurityToolManager
+
+    paths = KitPaths(repository, tmp_path, tmp_path / "runtime", tmp_path / "projects", tmp_path / "overrides")
+    monkeypatch.setattr(SecurityToolManager, "executable", lambda *_: pytest.fail("Do not resolve unverified binary"))
+    assert validate_git_hygiene(repository, paths, run_gitleaks=False).ok
+    (repository / "credentials.token").write_text("fixture")
+    subprocess.run(["git", "-C", repository, "add", "-f", "credentials.token"], check=True)
+    assert not validate_git_hygiene(repository, paths, run_gitleaks=False).ok
+    assert not validate_git_hygiene(repository, paths, run_gitleaks=False, require_gitleaks=True).ok
+
+
 def test_windows_managed_gitleaks_exe_is_used_for_both_scans(repository, tmp_path, monkeypatch):
     from agent_engineering_kit.paths import KitPaths
     import agent_engineering_kit.security_tools as security_tools
