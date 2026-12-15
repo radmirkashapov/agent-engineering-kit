@@ -17,6 +17,7 @@ from .io import atomic_write
 from .paths import KitPaths, ensure_runtime
 from .process import CommandResult, run_command
 from .result import ValidationResult
+from .redaction import redact_diagnostic
 from .errors import AgentKitError
 from .executables import managed_executable
 from .settings_env import read_settings
@@ -69,6 +70,9 @@ class SecurityToolManager:
         values = []
         for item, lock in self.desired():
             state = read_state(self.paths, "security", item["id"])
+            for key in ('reason', 'version_evidence'):
+                if isinstance(state.get(key), str):
+                    state[key] = redact_diagnostic(state[key])
             executable = self.executable(item)
             status = state.get("status", Lifecycle.NOT_INSTALLED.value)
             enabled = self.enabled(item)
@@ -89,26 +93,40 @@ class SecurityToolManager:
             values.append({**state, "id": item["id"], "required": item.get("required", False), "enabled": enabled, "status": status, "executable": str(executable) if executable else None, "desired_revision": lock.revision})
         return values
 
-    def _verify_version(self, item: dict[str, Any], executable: Path, expected: str) -> tuple[bool, str]:
+    def _check_version(self, item: dict[str, Any], executable: Path, expected: str) -> tuple[bool, CommandResult]:
         """Проверить именно установленную версию, включая Go binaries без release ldflags."""
         if item["installation"]["type"] == "go-install":
             try:
                 command = (WslBumblebee(self.runner).version_command(executable) if self._uses_wsl(item)
                            else ["go", "version", "-m", str(executable)])
             except AgentKitError as error:
-                return False, str(error)
+                return False, CommandResult((), 127, '', str(error))
             try:
                 completed = (WslBumblebee(self.runner).run(command) if self._uses_wsl(item) else self.runner(command))
             except AgentKitError as error:
-                return False, str(error)
+                return False, CommandResult((), 127, '', str(error))
             output = completed.stdout + completed.stderr
             tokens = output.replace("\t", " ").split()
-            return completed.ok and expected in tokens, output
+            return completed.ok and expected in tokens, completed
         completed = self.runner([str(executable), "--version"])
         output = completed.stdout + completed.stderr
         expected_number = expected.lstrip("v")
         versions = {match.lstrip("vV") for match in re.findall(r"[vV]?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?", output)}
-        return completed.ok and expected_number in versions, output
+        return completed.ok and expected_number in versions, completed
+
+    def _verify_version(self, item: dict[str, Any], executable: Path, expected: str) -> tuple[bool, str]:
+        valid, completed = self._check_version(item, executable, expected)
+        return valid, completed.stdout + completed.stderr
+
+    def _installation_failure(self, result, item, lock, *, stage, command, returncode, output):
+        labels = {'install': 'установка', 'executable': 'поиск установленного файла', 'version': 'проверка версии'}
+        detail = redact_diagnostic(output).strip()[-2000:] or 'Диагностический вывод отсутствует.'
+        reason = f'{labels[stage]}; команда {command}; код возврата {returncode}: {detail}'
+        if stage == 'install' and returncode == 127:
+            reason += f' Проверьте доступность {command} в PATH новой консоли.'
+        write_state(self.paths, 'security', item['id'], Lifecycle.ERROR, revision=lock.revision,
+                    failure_stage=stage, exit_code=returncode, reason=reason)
+        result.error('security-install', f"{item['id']}: {reason}")
 
     def install(self, *, force: bool = False) -> ValidationResult:
         ensure_runtime(self.paths)
@@ -173,12 +191,22 @@ class SecurityToolManager:
                 write_state(self.paths, "security", identifier, Lifecycle.ERROR, revision=lock.revision, reason=str(error))
                 result.error("security-install", str(error))
                 continue
+            if not completed.ok:
+                self._installation_failure(result, item, lock, stage='install', command=command[0],
+                                           returncode=completed.returncode, output=completed.stderr + completed.stdout)
+                continue
             executable = self.executable(item)
-            version_ok, version_output = self._verify_version(item, executable, lock.version) if executable else (False, "executable отсутствует")
-            if not completed.ok or not executable or not version_ok:
-                reason = (completed.stderr or completed.stdout or version_output)[-2000:]
-                write_state(self.paths, "security", identifier, Lifecycle.ERROR, revision=lock.revision, reason=reason)
-                result.error("security-install", f"{identifier}: installation/version verification завершилась ошибкой")
+            if not executable:
+                self._installation_failure(result, item, lock, stage='executable', command=item['command'], returncode=0,
+                                           output=f"Установщик завершился успешно, но executable не найден в {root / 'bin'}.\n"
+                                           + completed.stderr + completed.stdout)
+                continue
+            version_ok, version_result = self._check_version(item, executable, lock.version)
+            version_output = version_result.stdout + version_result.stderr
+            if not version_ok:
+                self._installation_failure(result, item, lock, stage='version', command=executable.name,
+                                           returncode=version_result.returncode,
+                                           output=f'Ожидалась закреплённая версия {lock.version}.\n' + version_output)
                 continue
             write_state(
                 self.paths,
@@ -190,7 +218,7 @@ class SecurityToolManager:
                 installation_path=str(root),
                 executable=str(executable),
                 executable_sha256=_sha256(executable),
-                version_evidence=version_output.strip()[:500],
+                version_evidence=redact_diagnostic(version_output).strip()[:500],
                 runtime=runtime,
             )
             result.info("security-install", f"{identifier}: ACTIVE {lock.version}")
@@ -354,6 +382,8 @@ class SecurityToolManager:
         result = ValidationResult()
         for state in self.status():
             message = f"{state['id']}: {state['status']}"
+            if state['status'] not in {Lifecycle.ACTIVE.value, Lifecycle.DISABLED.value} and state.get('reason'):
+                message += f"; {state['reason']}"
             if self._uses_wsl(state):
                 try:
                     WslBumblebee(self.runner).check()
