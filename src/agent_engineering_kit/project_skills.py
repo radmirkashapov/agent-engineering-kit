@@ -526,6 +526,22 @@ class ProjectSkillRepositoryManager:
         atomic_write(self.root / "status.json", json.dumps(_redacted({**status.as_dict(), "evidence": evidence}),
                                                           ensure_ascii=False, indent=2) + "\n")
 
+    def defer(self, reason: str) -> ProjectSkillsStatus:
+        """Сохранить проверенную ревизию, отложив загрузку нового candidate."""
+        if self.project.skills_repository is None:
+            return self._not_configured()
+        self._check_storage()
+        with _repository_lock(self.lock_path):
+            active = self._active()
+            source = self.source()
+            result = ProjectSkillsStatus(
+                self.project.identifier, redact_url(source.url), source.default_branch,
+                self.requested_branch(), None, active.active_revision if active else None,
+                "STALE", reason, datetime.now(timezone.utc).isoformat(), active.skills if active else (),
+            )
+            self._record(result, [{"check": "security-tools", "status": "INCOMPLETE"}])
+            return result
+
     def resync(self, ci: bool = False) -> ProjectSkillsStatus:
         if self.project.skills_repository is None:
             return self._not_configured()

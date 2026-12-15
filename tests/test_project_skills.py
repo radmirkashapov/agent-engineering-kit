@@ -889,6 +889,28 @@ def test_offline_refresh_reports_stale_and_keeps_active_revision(fixture):
     assert (manager.root / "active.json").read_bytes() == pointer
 
 
+@pytest.mark.parametrize("activated", [False, True])
+def test_deferred_security_preserves_active_pointer_and_resumes_updates(fixture, activated, monkeypatch):
+    manager = fixture.manager(validator=lambda _: (True, []))
+    active = manager.resync() if activated else None
+    pointer = (manager.root / "active.json").read_bytes() if activated else None
+    revision = fixture.commit_skill("---\nname: example\ndescription: updated fixture\n---\n# Updated\n")
+    with monkeypatch.context() as context:
+        context.setattr(manager, "_fetch_candidate", lambda **_: pytest.fail("No network during deferred update"))
+        deferred = manager.defer("Security scanners unavailable")
+
+    assert deferred.state == "STALE" and deferred.resolved_revision is None
+    assert deferred.active_revision == (active.active_revision if active else None)
+    assert manager.status() == deferred
+    assert bool(manager.active_skills()) == activated
+    if activated:
+        assert (manager.root / "active.json").read_bytes() == pointer
+    else:
+        assert not (manager.root / "active.json").exists()
+    resumed = manager.resync()
+    assert resumed.state == "ACTIVE" and resumed.active_revision == revision
+
+
 @pytest.mark.parametrize("kind", ["offline", "security"])
 def test_first_failure_without_last_known_good_raises(fixture, kind):
     manager = fixture.manager(validator=lambda _: (False, [{"check": "fixture", "status": "FAIL"}]))

@@ -50,7 +50,8 @@ def _matches(path: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatch(path, pattern) for pattern in patterns)
 
 
-def validate_git_hygiene(repository: Path, paths: KitPaths | None = None, *, require_gitleaks: bool = False) -> ValidationResult:
+def validate_git_hygiene(repository: Path, paths: KitPaths | None = None, *, require_gitleaks: bool = False,
+                         run_gitleaks: bool = True) -> ValidationResult:
     result = ValidationResult()
     returncode, tracked = _git_paths(repository, "ls-files")
     if returncode != 0:
@@ -95,8 +96,12 @@ def validate_git_hygiene(repository: Path, paths: KitPaths | None = None, *, req
     from .security_tools import SecurityToolManager
     gitleaks = SecurityToolManager(repository, paths).executable(
         {"id": "gitleaks", "command": "gitleaks"},
-    ) if paths else None
-    if gitleaks and gitleaks.is_file():
+    ) if paths and run_gitleaks else None
+    if not run_gitleaks:
+        (result.error if require_gitleaks else result.warning)(
+            "git-hygiene", "Проверка Managed Gitleaks отложена; выполнены filename и staged regex checks",
+        )
+    elif gitleaks and gitleaks.is_file():
         scan = subprocess.run([str(gitleaks), "git", str(repository), "--redact", "--no-banner"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         if scan.returncode != 0:
             result.error("git-hygiene", "Managed Gitleaks обнаружил secret в Git history/current revision")
