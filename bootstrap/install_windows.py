@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import sysconfig
 import tempfile
 
 
@@ -47,7 +48,9 @@ def install(repository: Path, *, environment=None, runner=None) -> None:
     def run(arguments: list[str], stage: str) -> None:
         result = runner([sys.executable, '-m', *arguments], env=environment, cwd=repository, check=False)
         if result.returncode:
-            raise InstallError(f'{stage} failed; installation stopped.', result.returncode)
+            hint = (' Run: python -m agent_engineering_kit.cli security status'
+                    if arguments == ['agent_engineering_kit.cli', 'resync', '--no-update'] else '')
+            raise InstallError(f'{stage} failed; installation stopped.{hint}', result.returncode)
 
     # Never replace the registered checkout when package installation fails.
     run(['pip', 'install', '--user', str(repository)], 'Python package installation')
@@ -64,7 +67,12 @@ def install(repository: Path, *, environment=None, runner=None) -> None:
 
     print(f'agent-kit installed. Canonical repository: {repository}')
     print('If you move the checkout, run bootstrap/install.bat again.')
-    print('Run: agent-kit resync --no-update; agent-kit validate --ci; agent-kit doctor')
+    print('Run (works without agent-kit in PATH):')
+    for arguments in ('resync --no-update', 'validate --ci', 'doctor'):
+        print(f'python -m agent_engineering_kit.cli {arguments}')
+    scripts = sysconfig.get_path('scripts', scheme=sysconfig.get_preferred_scheme('user'))
+    print(f'To use the agent-kit command, add this directory to your user PATH: {scripts}')
+    print('Then restart the terminal and AI clients so they inherit the updated PATH.')
 
 
 def main() -> int:

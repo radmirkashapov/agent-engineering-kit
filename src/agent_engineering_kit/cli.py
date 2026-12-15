@@ -289,7 +289,9 @@ def _parser() -> argparse.ArgumentParser:
         ("install", "Установить отсутствующие обязательные средства"),
         ("update", "Повторно установить закреплённые версии средств"),
     ):
-        security.add_parser(name, help=help_text)
+        command = security.add_parser(name, help=help_text)
+        if name == 'status':
+            command.add_argument('--format', choices=['text', 'json'], default='text', help='Формат статуса и причин ошибок')
     security_validate = security.add_parser("validate", help="Проверить один каталог skill")
     security_validate.add_argument("path", nargs="?", default="skills/first-party")
     security_scan = security.add_parser("scan", help="Проверить проект через Bumblebee и effective skills через SkillSpector")
@@ -990,7 +992,15 @@ def run(argv: list[str] | None = None) -> int:
             project = find_project(Path(args.path).expanduser().resolve() if hasattr(args, "path") else Path.cwd())
             manager = SecurityToolManager(repository, paths, project_id=project.identifier if project else None)
             if args.security_command == "status":
-                _print_rows(manager.status())
+                rows = manager.status()
+                if args.format == 'json':
+                    print(json.dumps(rows, ensure_ascii=False, indent=2))
+                else:
+                    for row in rows:
+                        _print_rows([row])
+                        if row.get('reason'):
+                            for line in row['reason'].splitlines():
+                                print(f'  {line}')
                 return 0
             if args.security_command == "doctor":
                 return _render_result(manager.doctor())

@@ -64,7 +64,10 @@ def test_python_installer_registers_checkout_and_imports_env_before_clients(inst
     assert all(kwargs['env']['AGENT_KIT_REPOSITORY'] == str(checkout) for _, kwargs in calls)
     assert all(kwargs['cwd'] == checkout for _, kwargs in calls[1:])
     assert not list(pointer.parent.glob('repository-path.*.tmp'))
-    assert 'agent-kit installed' in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert 'agent-kit installed' in output
+    assert 'python -m agent_engineering_kit.cli resync --no-update' in output
+    assert 'user PATH' in output
 
 
 @pytest.mark.parametrize('failed_stage', ['pip', 'repository_env', 'models', 'resync'])

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import os
+import re
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -58,3 +60,26 @@ def redact(value: Any, *, redact_result_fields: bool = False) -> Any:
     if isinstance(value, str):
         return _redact_url(value)
     return value
+
+
+def redact_diagnostic(value: str) -> str:
+    """Clean process diagnostics before persisting or displaying them."""
+    # Redact complete values before truncating, including tokens printed without
+    # a key by a failed subprocess. Do not copy the environment into the report.
+    secrets = {item for key, item in os.environ.items() if item and _sensitive_key(key)}
+    for secret in sorted(secrets, key=len, reverse=True):
+        value = value.replace(secret, REDACTED)
+    value = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', value)
+    value = re.sub(
+        r'(?im)\b(?:authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|token|cookie)\s*[:=][^\r\n]*',
+        REDACTED, value,
+    )
+    value = re.sub(r'(?im)\bbearer\s+[^\r\n]*', REDACTED, value)
+    lines = re.split(r'(\r\n|\r|\n)', value)
+    for index in range(0, len(lines), 2):
+        first = re.search(r'[a-zA-Z][a-zA-Z0-9+.-]*://', lines[index])
+        # A credential URL may contain spaces or quotes in malformed userinfo.
+        # Fail closed for the remainder of that line rather than tokenizing it.
+        if first and any(marker in lines[index][first.start():] for marker in '@?#'):
+            lines[index] = lines[index][:first.start()] + '<redacted-url>'
+    return ''.join(lines)
