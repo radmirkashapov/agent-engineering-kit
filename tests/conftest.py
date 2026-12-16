@@ -5,6 +5,13 @@ import shutil
 from pathlib import Path
 
 import yaml
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolated_opencode_version(monkeypatch):
+    # Unit tests never depend on a developer's installed OpenCode binary.
+    monkeypatch.setattr("agent_engineering_kit.opencode_config.installed_major", lambda: 2)
 
 
 def write_yaml(path: Path, value: object) -> None:

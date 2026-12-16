@@ -54,7 +54,31 @@ jobs:
       - name: Установить зависимости проверок
         run: python -m pip install -e ".[dev]"
       - name: Проверить установщик без PowerShell
-        run: python -m pytest -q tests/test_windows_bootstrap.py tests/test_executables.py tests/test_mcp_manager.py::test_windows_pinned_release_uses_git_bash_without_powershell tests/test_resync.py::test_missing_security_does_not_block_clients_or_activate_unchecked_skills
+        run: python -m pytest -q tests/test_windows_bootstrap.py tests/test_executables.py tests/test_mcp_manager.py::test_windows_pinned_release_uses_git_bash_without_powershell tests/test_resync.py::test_missing_security_does_not_block_clients_or_activate_unchecked_skills tests/test_opencode_config.py
+
+  opencode-config:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - version: '1.19.6'
+            package: opencode-ai
+          - version: '2.2.6'
+            package: '@opencode/cli'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Установить Kit и закреплённый OpenCode
+        run: |
+          python -m pip install -e '.[dev]'
+          npm install --prefix "$RUNNER_TEMP/kit-opencode" '${{ matrix.package }}@${{ matrix.version }}'
+      - name: Проверить конфигурацию настоящим клиентом
+        run: OPENCODE_TEST_EXECUTABLE="$RUNNER_TEMP/kit-opencode/node_modules/.bin/opencode" python -m pytest -q tests/test_opencode_config.py::test_real_opencode_loads_generated_models_mcp_and_skill_paths
 
   windows-security:
     runs-on: windows-latest

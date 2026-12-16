@@ -15,6 +15,7 @@ from .io import atomic_write, load_json, load_yaml
 from .model_credentials import ModelCredentialStore
 from .models import load_policy, validate_models
 from .paths import KitPaths, ensure_runtime
+from .opencode_config import config_major
 
 
 CLIENT_MODEL_CAPABILITIES: dict[str, dict[str, str]] = {
@@ -197,63 +198,55 @@ def _sync_codex(providers: Iterable[dict[str, Any]], paths: KitPaths, home: Path
     return {"status": "SYNCED", "path": str(config_path), "providers": synchronized, "changed": changed}
 
 
-def _opencode_models(models: list[dict[str, Any]]) -> dict[str, Any]:
+def _opencode_models(models: list[dict[str, Any]], *, major: int = 2) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for item in models:
         value: dict[str, Any] = {"name": item.get("name") or item["id"]}
         if item.get("model_id"):
-            value["modelID"] = item["model_id"]
+            value["id" if major == 1 else "modelID"] = item["model_id"]
         limit = {key: item[source] for key, source in (("context", "context_window"), ("output", "max_output_tokens")) if item.get(source)}
-        if limit:
+        if limit and (major == 2 or {"context", "output"} <= limit.keys()):
             value["limit"] = limit
         result[item["id"]] = value
     return result
 
 
-def _opencode_document(providers: Iterable[dict[str, Any]], models: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
-    """Собрать конфиг без literal credentials и без пользовательских полей."""
-    provider_map: dict[str, Any] = {}
-    for provider in providers:
-        identifier = provider["id"]
-        entry: dict[str, Any] = {
-            "name": provider.get("name") or identifier,
-            "package": "@opencode/ai/providers/openai-compatible",
-            "settings": {"baseURL": provider["base_url"]},
-            "models": _opencode_models(models.get(identifier, [])),
-        }
-        if provider.get("api_key_env"):
-            entry["env"] = [provider["api_key_env"]]
-        provider_map[identifier] = entry
-    return {"$schema": "https://opencode.ai/config.json", "providers": provider_map}
-
-
 def _sync_opencode(providers: Iterable[dict[str, Any]], models: dict[str, list[dict[str, Any]]], paths: KitPaths, home: Path) -> dict[str, Any]:
+    from .clients import _load_opencode_config
+
     json_path = home / ".config" / "opencode" / "opencode.json"
     jsonc_path = home / ".config" / "opencode" / "opencode.jsonc"
     config_path = jsonc_path if jsonc_path.is_file() else json_path
     state = _load_state(paths)
-    if config_path.exists():
-        try:
-            raw = config_path.read_text(encoding="utf-8")
-            # JSONC отличается от JSON только комментариями и завершающими
-            # запятыми; значения credentials не изменяются при merge.
-            cleaned = re.sub(r"(?m)^\s*//[^\n]*|/\*[\s\S]*?\*/", "", raw)
-            cleaned = re.sub(r",\s*([}\]])", r"\1", cleaned)
-            document = json.loads(cleaned)
-        except json.JSONDecodeError as error:
-            raise AgentKitError(f"Некорректный JSON OpenCode: {config_path}") from error
-        provider_map = document.setdefault("providers", {})
-        if not isinstance(provider_map, dict):
-            raise AgentKitError(f"OpenCode providers должен быть object: {config_path}")
-    else:
-        document = _opencode_document([], {})
-        provider_map = document["providers"]
+    document = _load_opencode_config(config_path)
+    major = config_major(document)
+    key, old_key = ("provider", "providers") if major == 1 else ("providers", "provider")
+    options_key, old_options_key = ("options", "settings") if major == 1 else ("settings", "options")
+    provider_map = document.setdefault(key, {})
+    old_map = document.get(old_key, {})
+    if not isinstance(provider_map, dict) or not isinstance(old_map, dict):
+        raise AgentKitError(f"OpenCode providers/provider должен быть object: {config_path}")
+    previous = json.dumps(document, ensure_ascii=False, sort_keys=True)
+    providers = list(providers)
     for provider in providers:
         identifier = provider["id"]
         existing = provider_map.get(identifier, {})
         if not isinstance(existing, dict):
             raise AgentKitError(f"Некорректный provider OpenCode: {identifier}")
-        settings = dict(existing.get("settings") or {})
+        old = old_map.get(identifier)
+        if old is not None:
+            if not isinstance(old, dict) or (identifier not in state["opencode"] and not old.get("_agent_kit_managed")):
+                raise AgentKitError(f"Миграция пользовательского provider OpenCode требует проверки: {identifier}; {config_path}")
+            if set(old) - {"name", "env", "npm", "package", "options", "settings", "models", "_agent_kit_managed"}:
+                raise AgentKitError(f"Неизвестные поля прежнего provider OpenCode: {identifier}; {config_path}")
+            if not isinstance(old.get(old_options_key, {}), dict) or not isinstance(existing.get(options_key, {}), dict):
+                raise AgentKitError(f"Некорректные options/settings OpenCode: {identifier}; {config_path}")
+            existing = {**old, **existing, options_key: {**(old.get(old_options_key) or {}), **(existing.get(options_key) or {})}}
+            del old_map[identifier]
+        existing = {k: v for k, v in existing.items() if k not in {"_agent_kit_managed", old_options_key, "package" if major == 1 else "npm"}}
+        if not isinstance(existing.get(options_key, {}), dict):
+            raise AgentKitError(f"Некорректные options/settings OpenCode: {identifier}; {config_path}")
+        settings = dict(existing.get(options_key) or {})
         settings["baseURL"] = provider["base_url"]
         credential_file = (
             ModelCredentialStore(paths).value_file(str(provider["api_key_env"]))
@@ -262,20 +255,26 @@ def _sync_opencode(providers: Iterable[dict[str, Any]], models: dict[str, list[d
         if "apiKey" not in settings and credential_file:
             settings["apiKey"] = "{file:" + str(credential_file) + "}"
         updated = {**existing, "name": provider.get("name") or identifier,
-                   "package": "@opencode/ai/providers/openai-compatible",
-                   "settings": settings, "models": _opencode_models(models.get(identifier, []))}
+                   ("npm" if major == 1 else "package"): "@ai-sdk/openai-compatible" if major == 1 else "@opencode/ai/providers/openai-compatible",
+                   options_key: settings, "models": _opencode_models(models.get(identifier, []), major=major)}
         if "env" not in updated and provider.get("api_key_env"):
             updated["env"] = [provider["api_key_env"]]
         provider_map[identifier] = updated
+    if major == 1 and old_map:
+        raise AgentKitError(f"OpenCode V1 не поддерживает пользовательские providers V2; требуется миграция: {config_path}")
+    if old_key in document and not old_map:
+        del document[old_key]
     serialized = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
+    changed = previous != json.dumps(document, ensure_ascii=False, sort_keys=True) or not config_path.is_file()
     try:
-        atomic_write(config_path, serialized)
+        if changed:
+            atomic_write(config_path, serialized)
     except OSError:
         return {"status": "CONFIG_REQUIRED", "path": str(config_path), "changed": False,
-                "reason": "Agent Kit needs permission to write the OpenCode system configuration"}
+                "reason": "Agent Kit needs permission to write the OpenCode user configuration"}
     state["opencode"] = sorted(provider["id"] for provider in providers)
     _write_state(paths, state)
-    return {"status": "SYNCED", "path": str(config_path), "providers": state["opencode"], "changed": True}
+    return {"status": "SYNCED", "path": str(config_path), "providers": state["opencode"], "changed": changed}
 
 
 def _cline_paths(home: Path, environment: dict[str, str] | None = None) -> tuple[Path, Path]:
@@ -438,7 +437,12 @@ def sync_client_models(
             if client == "codex":
                 result[client] = _sync_codex(compatible, paths, user_home)
             elif client == "opencode":
-                result[client] = _sync_opencode(compatible, models, paths, user_home)
+                try:
+                    result[client] = _sync_opencode(compatible, models, paths, user_home)
+                except AgentKitError as error:
+                    from .clients import _opencode_config_path
+                    result[client] = {"status": "CONFIG_REQUIRED", "path": str(_opencode_config_path(user_home)),
+                                      "changed": False, "reason": str(error)}
             else:
                 result[client] = _sync_cline(compatible, models, paths, user_home, environment=environment)
         else:
