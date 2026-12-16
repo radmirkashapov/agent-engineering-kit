@@ -20,7 +20,7 @@ network: {install: required, runtime: false}
 # Поддерживаемые платформы
 Среда выполнения Python на macOS, Linux и Windows.
 # Установка
-Закреплённая ревизия Git через `uv tool install`.
+Архив закреплённого коммита с SHA-256 из lock-файла через `uv tool install`. Общий корпоративный источник и совместимый Python выбираются автоматически тем же способом, что для SkillEvaluator.
 # Проверка
 Запускается SkillEvaluator через явно заданный исполняемый файл.
 # Обновление

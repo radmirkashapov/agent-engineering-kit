@@ -128,12 +128,18 @@ def test_security_status_cli_exposes_reason_in_text_and_json(tmp_path, monkeypat
 
 
 @pytest.mark.skipif(sys.platform != 'win32' or os.environ.get('AGENT_KIT_TEST_WINDOWS_SECURITY') != '1',
-                    reason='Opt-in native Windows installation with network and Go/uv')
+                    reason='Opt-in native Windows installation with network and uv')
 def test_real_windows_security_installation(tmp_path):
     repository = Path(__file__).resolve().parents[1]
     data = tmp_path / 'security data with spaces'
     paths = KitPaths(repository, data, data / 'runtime', data / 'projects', data / 'overrides')
-    manager = SecurityToolManager(repository, paths)
+    from agent_engineering_kit.process import run_command
+
+    def without_go(args, **kwargs):
+        assert Path(args[0]).name.lower() not in {'go', 'go.exe'}
+        return run_command(args, **kwargs)
+
+    manager = SecurityToolManager(repository, paths, runner=without_go)
     result = manager.install()
     assert result.ok, '\n'.join(item.render() for item in result.diagnostics)
     states = {item['id']: item for item in manager.status()}

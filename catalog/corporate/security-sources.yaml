@@ -1,0 +1,7 @@
+# Общие источники установки security tools для всех устройств корпоративного fork.
+# Настройте адреса один раз здесь; локальные kit-settings.env имеют приоритет.
+# Без этих ключей используются официальные источники и штатные настройки uv.
+# URL содержат только адрес репозитория, без логинов, токенов, query и fragment.
+version: 1
+# github_base_url: https://nexus.example.org/repository/github.com
+# pypi_index_url: https://nexus.example.org/repository/pypi/simple

@@ -20,7 +20,7 @@ network: {install: required, runtime: optional}
 # Поддерживаемые платформы
 Python 3.12/3.13 на macOS, Linux и Windows.
 # Установка
-`uv tool install` из закреплённой ревизии Git в локальное хранилище машины.
+`uv tool install` из архива закреплённого коммита с SHA-256 в lock-файле, через официальный источник или корпоративное зеркало. Kit повторно использует доступный Python 3.12–3.13; при отсутствии один раз готовит 3.13 для всего набора сканеров.
 # Проверка
 `skillevaluator validate <skills> --type skill --checks security,pii,license,code-integrity,unicode,dependency --no-dedup -r cli`. Специфичные для публикации проверки схемы, качества и оформления не блокируют использование чужого диалекта Agent Skills; имена и необходимые способности отдельно проверяет набор.
 # Обновление

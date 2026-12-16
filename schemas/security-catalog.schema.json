@@ -10,7 +10,7 @@
         "id": {"type": "string"}, "name": {"type": "string"}, "required": {"type": "boolean"}, "command": {"type": "string"},
         "platforms": {"type": "array", "items": {"enum": ["darwin", "linux", "windows"]}},
         "source": {"type": "object", "required": ["type", "repository"]},
-        "installation": {"type": "object", "required": ["type"], "properties": {"type": {"enum": ["uv-tool", "go-install"]}, "python": {"type": "string"}, "requirement": {"type": "string"}, "module": {"type": "string"}}}
+        "installation": {"type": "object", "required": ["type"], "properties": {"type": {"enum": ["uv-tool", "go-install", "binary-release"]}, "python": {"type": "string"}, "requirement": {"type": "string"}, "module": {"type": "string"}, "release_path": {"type": "string"}, "version_args": {"type": "array", "items": {"type": "string"}}}, "allOf": [{"if": {"properties": {"type": {"const": "binary-release"}}}, "then": {"required": ["release_path", "version_args"]}}]}
       }
     }}
   }

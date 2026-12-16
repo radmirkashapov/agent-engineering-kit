@@ -1035,6 +1035,23 @@ def register_native_mcp(
     credential_store = McpCredentialStore(paths)
     credential_status = {row["name"]: row["status"] for row in credential_store.status(desired.values())}
     endpoint_values = {**os.environ, **credential_store.load()}
+    registration_problems = {}
+    config_desired = {}
+    for identifier, item in desired.items():
+        try:
+            state = read_state(paths, 'mcp', identifier)
+            managed = item['installation']['type'] in {'uv-tool', 'pinned-release', 'external-bootstrap'}
+            if state.get('status') == Lifecycle.ERROR.value or (managed and state.get('status') != Lifecycle.ACTIVE.value):
+                raise AgentKitError('Установка MCP не проверена; компонент не зарегистрирован')
+            if item['installation']['type'] == 'remote':
+                if not resolved_endpoint(item, endpoint_values):
+                    raise AgentKitError('Endpoint MCP не настроен')
+            elif manager.executable(item) is None:
+                raise AgentKitError('Executable MCP не установлен')
+        except AgentKitError as error:
+            registration_problems[identifier] = str(error)
+        else:
+            config_desired[identifier] = item
     # Инъецированный runner используется только в тестах и dry интеграциях.
     config_home = None if runner is run_command else paths.data / "test-home"
     config_results: dict[str, tuple[str, bool, str, str | None]] = {}
@@ -1044,7 +1061,7 @@ def register_native_mcp(
         ("cline", _sync_cline_mcp),
     ):
         try:
-            status, changed, path = sync_config(paths, desired, manager, endpoint_values, home=config_home)
+            status, changed, path = sync_config(paths, config_desired, manager, endpoint_values, home=config_home)
         except AgentKitError as error:
             config_results[client] = (Lifecycle.ERROR.value, False, "", str(error))
         else:
@@ -1099,6 +1116,10 @@ def register_native_mcp(
             rows.append({"client": client, "mcp": identifier, "status": status, "changed": True, "desired_verified": True, "reason": reason})
         for identifier, item in desired.items():
             name = str(item.get("registration_name", f"agent-kit-{identifier}"))
+            if identifier in registration_problems:
+                rows.append({'client': client, 'mcp': identifier, 'status': 'ERROR',
+                             'reason': registration_problems[identifier], 'desired_verified': False})
+                continue
             # Некоторые клиенты запускают stdio-сервер во время проверки. Изолируем
             # его временные файлы от логического проекта и репозитория Kit.
             probe = runner(
@@ -1176,6 +1197,10 @@ def register_native_mcp(
     for client in ("codex", "cline", "opencode"):
         status, changed, path, reason = config_results[client]
         for identifier, item in desired.items():
+            if identifier in registration_problems:
+                rows.append({'client': client, 'mcp': identifier, 'status': 'ERROR',
+                             'reason': registration_problems[identifier], 'desired_verified': False})
+                continue
             row = {
                 "client": client,
                 "mcp": identifier,
