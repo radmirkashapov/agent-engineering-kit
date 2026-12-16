@@ -28,14 +28,14 @@ New-Item -ItemType Directory -Force -Path $StateDirectory | Out-Null
 [System.IO.File]::WriteAllText($PointerTemporary, "$Repository`n", (New-Object System.Text.UTF8Encoding($false)))
 Move-Item -Force -Path $PointerTemporary -Destination $Pointer
 
-python -m agent_engineering_kit.repository_env $Repository
+python (Join-Path $Repository "bootstrap/agent_kit.py") --module repository_env $Repository
 if ($LASTEXITCODE -ne 0) { throw "Не удалось синхронизировать env-файлы Kit" }
-python -m agent_engineering_kit.cli models sync
+python (Join-Path $Repository "bootstrap/agent_kit.py") models sync
 if ($LASTEXITCODE -ne 0) { throw "Не удалось синхронизировать модели клиентов" }
 
 # Заполненные настройки сразу применяются той же синхронизацией, что и в CLI.
 if ((Test-Path (Join-Path $Repository "kit-settings.env")) -or (Test-Path (Join-Path $DataHome "kit-settings.env"))) {
-    python -m agent_engineering_kit.cli resync --no-update
+    python (Join-Path $Repository "bootstrap/agent_kit.py") resync --no-update
     if ($LASTEXITCODE -ne 0) { throw "Не удалось применить kit-settings.env" }
 }
 

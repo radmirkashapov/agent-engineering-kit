@@ -5,6 +5,9 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
+
+import pytest
 
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -151,8 +154,8 @@ def test_posix_installer_syncs_all_repository_env_files_before_model_sync(tmp_pa
 
     calls = log.read_text(encoding="utf-8")
     assert completed.returncode == 0, completed.stderr
-    assert f"agent_engineering_kit.repository_env {checkout}" in calls
-    assert calls.index("agent_engineering_kit.repository_env") < calls.index("models sync")
+    assert f"--module repository_env {checkout}" in calls
+    assert calls.index("--module repository_env") < calls.index("models sync")
 
 
 def test_posix_installer_stops_when_env_sync_fails(tmp_path: Path) -> None:
@@ -160,7 +163,7 @@ def test_posix_installer_stops_when_env_sync_fails(tmp_path: Path) -> None:
     fake_bin.mkdir()
     executable = fake_bin / "python3"
     executable.write_text(
-        '#!/bin/sh\ncase "$*" in *agent_engineering_kit.repository_env*) exit 7;; esac\nexit 0\n',
+        '#!/bin/sh\ncase "$*" in *repository_env*) exit 7;; esac\nexit 0\n',
         encoding="utf-8",
     )
     executable.chmod(0o700)
@@ -176,8 +179,33 @@ def test_posix_installer_stops_when_env_sync_fails(tmp_path: Path) -> None:
 
 def test_windows_installer_guards_env_sync_failure_before_client_sync() -> None:
     script = (REPOSITORY / "bootstrap/install.ps1").read_text(encoding="utf-8")
-    position = script.index("python -m agent_engineering_kit.repository_env $Repository")
+    position = script.index('python (Join-Path $Repository "bootstrap/agent_kit.py") --module repository_env $Repository')
     guard = script.index('throw "Не удалось синхронизировать env-файлы Kit"', position)
-    assert position < guard < script.index("python -m agent_engineering_kit.cli models sync")
+    assert position < guard < script.index('python (Join-Path $Repository "bootstrap/agent_kit.py") models sync')
     wrapper = (REPOSITORY / "bootstrap/resync.ps1").read_text(encoding="utf-8")
     assert "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }" in wrapper
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Requires a POSIX shell')
+@pytest.mark.parametrize('exit_code', [0, 37])
+def test_posix_resync_uses_its_checkout_and_preserves_arguments_and_exit_code(tmp_path, exit_code):
+    checkout = tmp_path / 'kit with spaces'
+    bootstrap = checkout / 'bootstrap'
+    bootstrap.mkdir(parents=True)
+    for name in ('agent_kit.py', 'resync.sh'):
+        shutil.copy2(REPOSITORY / 'bootstrap' / name, bootstrap / name)
+    package = checkout / 'src/agent_engineering_kit'
+    package.mkdir(parents=True)
+    (package / '__init__.py').touch()
+    (package / 'cli.py').write_text(
+        'import json, sys\nprint(json.dumps(sys.argv[1:]))\n' + f'sys.exit({exit_code})\n', encoding='ascii',
+    )
+    fake_bin = tmp_path / 'bin'
+    fake_bin.mkdir()
+    (fake_bin / 'python3').symlink_to(sys.executable)
+    result = subprocess.run(['sh', str(bootstrap / 'resync.sh'), '--no-update', '--force'],
+                            env={**os.environ, 'PATH': str(fake_bin) + os.pathsep + os.environ.get('PATH', '')},
+                            capture_output=True, text=True)
+    assert result.returncode == exit_code, result.stderr
+    import json
+    assert json.loads(result.stdout) == ['resync', '--no-update', '--force']

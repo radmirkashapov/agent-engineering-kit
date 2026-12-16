@@ -1,3 +1,3 @@
 ﻿$ErrorActionPreference = "Stop"
-agent-kit resync @args
+python (Join-Path $PSScriptRoot "agent_kit.py") resync @args
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
