@@ -60,7 +60,11 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        version: ['1.19.6', '2.2.6']
+        include:
+          - version: '1.19.6'
+            package: opencode-ai
+          - version: '2.2.6'
+            package: '@opencode/cli'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -72,7 +76,7 @@ jobs:
       - name: Установить Kit и закреплённый OpenCode
         run: |
           python -m pip install -e '.[dev]'
-          npm install --prefix "$RUNNER_TEMP/kit-opencode" opencode-ai@${{ matrix.version }}
+          npm install --prefix "$RUNNER_TEMP/kit-opencode" '${{ matrix.package }}@${{ matrix.version }}'
       - name: Проверить конфигурацию настоящим клиентом
         run: OPENCODE_TEST_EXECUTABLE="$RUNNER_TEMP/kit-opencode/node_modules/.bin/opencode" python -m pytest -q tests/test_opencode_config.py::test_real_opencode_loads_generated_models_mcp_and_skill_paths
 
