@@ -46,13 +46,20 @@ def install(repository: Path, *, environment=None, runner=None) -> None:
         raise InstallError('Run bootstrap/install.bat from a complete Git checkout, not a ZIP archive or nested copy.')
 
     def run(arguments: list[str], stage: str) -> None:
-        result = runner([sys.executable, '-m', *arguments], env=environment, cwd=repository, check=False)
+        if arguments[0] == 'pip':
+            command = [sys.executable, '-m', *arguments]
+        else:
+            module = arguments[0].removeprefix('agent_engineering_kit.')
+            command = [sys.executable, str(repository / 'bootstrap/agent_kit.py'),
+                       *(['--module', module] if module != 'cli' else []), *arguments[1:]]
+        result = runner(command, env=environment, cwd=repository, check=False)
         if result.returncode:
-            hint = (' Run: python -m agent_engineering_kit.cli security status'
+            hint = (' Run: python bootstrap/agent_kit.py security status'
                     if arguments == ['agent_engineering_kit.cli', 'resync', '--no-update'] else '')
             raise InstallError(f'{stage} failed; installation stopped.{hint}', result.returncode)
 
     # Never replace the registered checkout when package installation fails.
+    print(f'Bootstrap checkout: {repository}; Python: {sys.executable}', flush=True)
     run(['pip', 'install', '--user', str(repository)], 'Python package installation')
     data = Path(environment.get('AGENT_KIT_DATA_HOME') or (
         Path(environment['LOCALAPPDATA']) / 'agent-engineering-kit'
@@ -69,7 +76,7 @@ def install(repository: Path, *, environment=None, runner=None) -> None:
     print('If you move the checkout, run bootstrap/install.bat again.')
     print('Run (works without agent-kit in PATH):')
     for arguments in ('resync --no-update', 'validate --ci', 'doctor'):
-        print(f'python -m agent_engineering_kit.cli {arguments}')
+        print(f'python bootstrap/agent_kit.py {arguments}')
     scripts = sysconfig.get_path('scripts', scheme=sysconfig.get_preferred_scheme('user'))
     print(f'To use the agent-kit command, add this directory to your user PATH: {scripts}')
     print('Then restart the terminal and AI clients so they inherit the updated PATH.')

@@ -57,17 +57,57 @@ def test_python_installer_registers_checkout_and_imports_env_before_clients(inst
     commands = [command for command, _ in calls]
     assert commands[1:] == [
         [sys.executable, '-m', 'pip', 'install', '--user', str(checkout)],
-        [sys.executable, '-m', 'agent_engineering_kit.repository_env', str(checkout)],
-        [sys.executable, '-m', 'agent_engineering_kit.cli', 'models', 'sync'],
-        [sys.executable, '-m', 'agent_engineering_kit.cli', 'resync', '--no-update'],
+        [sys.executable, str(checkout / 'bootstrap/agent_kit.py'), '--module', 'repository_env', str(checkout)],
+        [sys.executable, str(checkout / 'bootstrap/agent_kit.py'), 'models', 'sync'],
+        [sys.executable, str(checkout / 'bootstrap/agent_kit.py'), 'resync', '--no-update'],
     ]
     assert all(kwargs['env']['AGENT_KIT_REPOSITORY'] == str(checkout) for _, kwargs in calls)
     assert all(kwargs['cwd'] == checkout for _, kwargs in calls[1:])
     assert not list(pointer.parent.glob('repository-path.*.tmp'))
     output = capsys.readouterr().out
     assert 'agent-kit installed' in output
-    assert 'python -m agent_engineering_kit.cli resync --no-update' in output
+    assert 'python bootstrap/agent_kit.py resync --no-update' in output
     assert 'user PATH' in output
+
+
+def test_bootstrap_runs_selected_checkout_even_when_old_package_shadows_installation(installer, checkout, tmp_path):
+    bootstrap = checkout / 'bootstrap'
+    bootstrap.mkdir()
+    launcher = REPOSITORY / 'bootstrap/agent_kit.py'
+    shutil.copy2(launcher, bootstrap / launcher.name)
+    source = checkout / 'src/agent_engineering_kit'
+    source.mkdir(parents=True)
+    (source / '__init__.py').touch()
+    for module in ('repository_env', 'cli'):
+        (source / (module + '.py')).write_text(
+            'import subprocess, sys\n'
+            'subprocess.run([sys.executable, "-c", "import agent_engineering_kit"], check=True)\n'
+            'print("current checkout runtime")\n', encoding='utf-8')
+    stale = tmp_path / 'old installation'
+    package = stale / 'agent_engineering_kit'
+    package.mkdir(parents=True)
+    (package / '__init__.py').write_text('raise RuntimeError("stale Kit runtime selected")\n', encoding='utf-8')
+    (checkout / 'kit-settings.env').touch()
+    environment = {'PATH': os.environ.get('PATH', ''), 'PYTHONPATH': str(stale), 'PYTHONNOUSERSITE': '1',
+                   'AGENT_KIT_DATA_HOME': str(tmp_path / 'data'), 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path)}
+    if 'SystemRoot' in os.environ:
+        environment['SystemRoot'] = os.environ['SystemRoot']
+    observed = []
+
+    def run(command, **kwargs):
+        # A successful pip install does not change PYTHONPATH precedence or
+        # enable a disabled user site. Execute every post-install action.
+        if command[1:3] == ['-m', 'pip']:
+            return SimpleNamespace(returncode=0)
+        result = subprocess.run(command, **{**kwargs, 'capture_output': True})
+        if command[0] != 'git':
+            observed.append(result)
+        return result
+
+    installer.install(checkout, environment=environment, runner=run)
+    assert len(observed) == 3
+    assert all(result.returncode == 0 and b'current checkout runtime' in result.stdout for result in observed)
+    assert environment['PYTHONPATH'] == str(stale)
 
 
 @pytest.mark.parametrize('failed_stage', ['pip', 'repository_env', 'models', 'resync'])
@@ -84,7 +124,7 @@ def test_failed_stage_stops_installation_and_preserves_return_code(installer, ch
         if command[0] == 'git':
             return SimpleNamespace(returncode=0, stdout=str(checkout), stderr='')
         stage = ('pip' if 'pip' in command else 'repository_env'
-                 if 'agent_engineering_kit.repository_env' in command else command[3])
+                 if 'repository_env' in command else command[2])
         return SimpleNamespace(returncode=23 if stage == failed_stage else 0)
 
     with pytest.raises(installer.InstallError) as error:
@@ -151,14 +191,19 @@ def test_native_cmd_launcher_handles_spaced_paths_and_exit_codes(tmp_path: Path,
     bootstrap.mkdir(parents=True)
     shutil.copy2(REPOSITORY / 'bootstrap/install.bat', bootstrap / 'install.bat')
     shutil.copy2(REPOSITORY / 'bootstrap/install_windows.py', bootstrap / 'install_windows.py')
+    shutil.copy2(REPOSITORY / 'bootstrap/agent_kit.py', bootstrap / 'agent_kit.py')
     checkout = bootstrap.parent
     subprocess.run(['git', 'init', '-q', str(checkout)], check=True)
     (checkout / 'kit-settings.env').touch()
     # Replace only the installed modules. CMD, the bootstrap helper, Git, path
     # registration and subprocess argument handling all execute for real.
     modules = tmp_path / 'fake modules'
-    package = modules / 'agent_engineering_kit'
+    package = checkout / 'src/agent_engineering_kit'
     package.mkdir(parents=True)
+    modules.mkdir()
+    stale_package = modules / 'agent_engineering_kit'
+    stale_package.mkdir()
+    (stale_package / '__init__.py').write_text('raise RuntimeError("stale installed Kit")\n', encoding='ascii')
     (package / '__init__.py').touch()
     logger = (
         'import json, os, sys\n'
@@ -213,4 +258,26 @@ def test_native_git_bash_accepts_windows_paths_without_using_wsl(tmp_path: Path)
         str(windows_git_bash()), script.as_posix(), '--dir', target.as_posix(), '--skip-config',
     ], capture_output=True, text=True, encoding='utf-8')
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Requires Windows PowerShell')
+@pytest.mark.parametrize('exit_code', [0, 37])
+def test_native_powershell_resync_uses_checkout_and_preserves_exit_code(tmp_path: Path, exit_code: int):
+    bootstrap = tmp_path / 'kit with spaces (тест) & tools!' / 'bootstrap'
+    bootstrap.mkdir(parents=True)
+    for name in ('agent_kit.py', 'resync.ps1'):
+        shutil.copy2(REPOSITORY / 'bootstrap' / name, bootstrap / name)
+    package = bootstrap.parent / 'src/agent_engineering_kit'
+    package.mkdir(parents=True)
+    (package / '__init__.py').touch()
+    (package / 'cli.py').write_text(
+        'import json, sys\nprint(json.dumps(sys.argv[1:]))\n' + f'sys.exit({exit_code})\n', encoding='ascii',
+    )
+    powershell = shutil.which('powershell.exe')
+    assert powershell is not None
+    result = subprocess.run([powershell, '-NoProfile', '-NonInteractive', '-File', str(bootstrap / 'resync.ps1'), '--no-update'],
+                            cwd=tmp_path, env={**os.environ, 'PATH': str(Path(sys.executable).parent) + os.pathsep + os.environ.get('PATH', '')},
+                            capture_output=True, text=True, encoding='utf-8')
+    assert result.returncode == exit_code, result.stderr
+    assert json.loads(result.stdout) == ['resync', '--no-update']
     assert (target / 'marker').read_bytes() == b'ok'
