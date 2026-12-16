@@ -258,6 +258,7 @@ def test_native_git_bash_accepts_windows_paths_without_using_wsl(tmp_path: Path)
         str(windows_git_bash()), script.as_posix(), '--dir', target.as_posix(), '--skip-config',
     ], capture_output=True, text=True, encoding='utf-8')
     assert result.returncode == 0, result.stderr
+    assert (target / 'marker').read_bytes() == b'ok'
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Requires Windows PowerShell')
@@ -280,4 +281,3 @@ def test_native_powershell_resync_uses_checkout_and_preserves_exit_code(tmp_path
                             capture_output=True, text=True, encoding='utf-8')
     assert result.returncode == exit_code, result.stderr
     assert json.loads(result.stdout) == ['resync', '--no-update']
-    assert (target / 'marker').read_bytes() == b'ok'
