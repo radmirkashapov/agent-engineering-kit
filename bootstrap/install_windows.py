@@ -45,7 +45,7 @@ def install(repository: Path, *, environment=None, runner=None) -> None:
     if git.returncode or not git.stdout.strip() or Path(git.stdout.strip()).resolve() != repository:
         raise InstallError('Run bootstrap/install.bat from a complete Git checkout, not a ZIP archive or nested copy.')
 
-    def run(arguments: list[str], stage: str) -> None:
+    def run(arguments: list[str], stage: str, *, optional: bool = False) -> None:
         if arguments[0] == 'pip':
             command = [sys.executable, '-m', *arguments]
         else:
@@ -54,6 +54,9 @@ def install(repository: Path, *, environment=None, runner=None) -> None:
                        *(['--module', module] if module != 'cli' else []), *arguments[1:]]
         result = runner(command, env=environment, cwd=repository, check=False)
         if result.returncode:
+            if optional:
+                print(f'WARNING: {stage} failed (exit {result.returncode}); continuing Kit installation.', file=sys.stderr)
+                return
             hint = (' Run: python bootstrap/agent_kit.py security status'
                     if arguments == ['agent_engineering_kit.cli', 'resync', '--no-update'] else '')
             raise InstallError(f'{stage} failed; installation stopped.{hint}', result.returncode)
@@ -68,7 +71,7 @@ def install(repository: Path, *, environment=None, runner=None) -> None:
     _register_repository(repository, data)
 
     run(['agent_engineering_kit.repository_env', str(repository)], 'Kit env synchronization')
-    run(['agent_engineering_kit.cli', 'models', 'sync'], 'Client model synchronization')
+    run(['agent_engineering_kit.cli', 'models', 'sync'], 'Client model synchronization', optional=True)
     if (repository / 'kit-settings.env').is_file() or (data / 'kit-settings.env').is_file():
         run(['agent_engineering_kit.cli', 'resync', '--no-update'], 'Kit settings synchronization')
 

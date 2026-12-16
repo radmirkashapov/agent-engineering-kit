@@ -31,7 +31,9 @@ mv "$POINTER_TMP" "$POINTER"
 # Заполненные env-файлы локальны и игнорируются Git. Импортируем их сразу,
 # чтобы первая синхронизация использовала тот же private vault, что и CLI.
 python3 "$REPOSITORY/bootstrap/agent_kit.py" --module repository_env "$REPOSITORY"
-python3 "$REPOSITORY/bootstrap/agent_kit.py" models sync
+if ! python3 "$REPOSITORY/bootstrap/agent_kit.py" models sync; then
+    printf '%s\n' "WARNING: Не удалось настроить модели клиентов; установка Kit продолжается." >&2
+fi
 
 # Заполненные настройки перечитываются resync и сразу применяются к клиентам.
 if [ -f "$REPOSITORY/kit-settings.env" ] || [ -f "$DATA_HOME/kit-settings.env" ]; then
