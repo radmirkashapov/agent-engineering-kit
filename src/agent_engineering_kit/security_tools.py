@@ -22,6 +22,8 @@ from .errors import AgentKitError
 from .executables import managed_executable
 from .settings_env import read_settings
 from .wsl_bumblebee import WslBumblebee
+from .security_artifacts import cached_download, github_url, install_release
+from .security_python import resolve_python
 
 
 Runner = Callable[..., CommandResult]
@@ -109,7 +111,7 @@ class SecurityToolManager:
             output = completed.stdout + completed.stderr
             tokens = output.replace("\t", " ").split()
             return completed.ok and expected in tokens, completed
-        completed = self.runner([str(executable), "--version"])
+        completed = self.runner([str(executable), *item['installation'].get('version_args', ['--version'])])
         output = completed.stdout + completed.stderr
         expected_number = expected.lstrip("v")
         versions = {match.lstrip("vV") for match in re.findall(r"[vV]?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?", output)}
@@ -132,6 +134,14 @@ class SecurityToolManager:
     def install(self, *, force: bool = False) -> ValidationResult:
         ensure_runtime(self.paths)
         result = ValidationResult()
+        settings = read_settings(self.repository, self.paths.overrides, self.project_id)
+        base = settings.get('KIT_SECURITY_GITHUB_BASE_URL', 'https://github.com')
+        source_environment = {}
+        if settings.get('KIT_SECURITY_GITHUB_BASE_URL') and not os.environ.get('UV_PYTHON_INSTALL_MIRROR'):
+            source_environment['UV_PYTHON_INSTALL_MIRROR'] = github_url(base, 'astral-sh/python-build-standalone/releases/download')
+        if settings.get('KIT_SECURITY_PYPI_INDEX_URL') and not (os.environ.get('UV_DEFAULT_INDEX') or os.environ.get('UV_INDEX_URL')):
+            source_environment['UV_DEFAULT_INDEX'] = settings['KIT_SECURITY_PYPI_INDEX_URL']
+        python_cache = {}
         for item, lock in self.desired():
             identifier = item["id"]
             if not self.enabled(item):
@@ -163,15 +173,30 @@ class SecurityToolManager:
             root = self.tool_root(identifier)
             (root / "bin").mkdir(parents=True, exist_ok=True)
             install = item["installation"]
+            installation_state = {}
             if install["type"] == "uv-tool":
                 environment = {
+                    **source_environment,
                     "UV_TOOL_DIR": str(root / "tool"),
                     "UV_TOOL_BIN_DIR": str(root / "bin"),
                 }
-                command = [
-                    "uv", "tool", "install", "--force", "--python", str(install.get("python", "3.13")),
-                    install["requirement"].replace("{revision}", lock.revision),
-                ]
+                try:
+                    python = str(install.get('python', '3.13'))
+                    if python.startswith(('>', '<')):
+                        python = resolve_python(python, self.runner, source_environment, python_cache)
+                    requirement = install['requirement'].replace('{revision}', lock.revision)
+                    if source := lock.metadata.get('source_archive'):
+                        if not re.fullmatch('[0-9a-f]{64}', source.get('sha256', '')) or lock.revision not in source['path']:
+                            raise AgentKitError('Source archive должен содержать lock revision и закреплённый SHA-256')
+                        archive = cached_download(github_url(base, source['path']),
+                                                  root / 'downloads' / (lock.revision + '.tar.gz'), source['sha256'])
+                        requirement = requirement.replace('{source}', archive.absolute().as_uri())
+                        installation_state['source_archive_sha256'] = source['sha256']
+                    command = ['uv', 'tool', 'install', '--force', '--python', python, requirement]
+                    installation_state['python_executable'] = python
+                except AgentKitError as error:
+                    self._installation_failure(result, item, lock, stage='install', command='uv', returncode=1, output=str(error))
+                    continue
             elif install["type"] == "go-install":
                 environment = {"GOBIN": str(root / "bin")}
                 command = ["go", "install", install["module"].replace("{version}", lock.version)]
@@ -182,15 +207,22 @@ class SecurityToolManager:
                     except AgentKitError as error:
                         result.error("security-install", str(error))
                         continue
+            elif install['type'] == 'binary-release':
+                environment = {}
+                command = ['release-download']
             else:
                 result.error("security-install", f"{identifier}: неизвестный installation.type")
                 continue
             write_state(self.paths, "security", identifier, Lifecycle.INSTALLED, revision=lock.revision, installation_path=str(root))
+            artifact_state = {}
             try:
-                completed = (WslBumblebee(self.runner).run(command) if uses_wsl else self.runner(command, env=environment))
+                if install['type'] == 'binary-release':
+                    artifact_state = install_release(root, item, lock, base)
+                    completed = CommandResult(tuple(command), 0, '', '')
+                else:
+                    completed = (WslBumblebee(self.runner).run(command) if uses_wsl else self.runner(command, env=environment))
             except AgentKitError as error:
-                write_state(self.paths, "security", identifier, Lifecycle.ERROR, revision=lock.revision, reason=str(error))
-                result.error("security-install", str(error))
+                self._installation_failure(result, item, lock, stage='install', command=command[0], returncode=1, output=str(error))
                 continue
             if not completed.ok:
                 self._installation_failure(result, item, lock, stage='install', command=command[0],
@@ -221,6 +253,8 @@ class SecurityToolManager:
                 executable_sha256=_sha256(executable),
                 version_evidence=redact_diagnostic(version_output).strip()[:500],
                 runtime=runtime,
+                **artifact_state,
+                **installation_state,
             )
             result.info("security-install", f"{identifier}: ACTIVE {lock.version}")
         return result

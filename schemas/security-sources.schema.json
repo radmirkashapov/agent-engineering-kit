@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object", "additionalProperties": false, "required": ["version"],
+  "properties": {
+    "version": {"const": 1},
+    "github_base_url": {"type": "string", "minLength": 1},
+    "pypi_index_url": {"type": "string", "minLength": 1}
+  }
+}

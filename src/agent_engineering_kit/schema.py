@@ -21,6 +21,7 @@ SCHEMA_TARGETS = {
     "mcp/docker-toolkit.yaml": "schemas/docker-toolkit.schema.json",
     "catalog/skills.yaml": "schemas/skill-source.schema.json",
     "catalog/security.yaml": "schemas/security-catalog.schema.json",
+    "catalog/corporate/security-sources.yaml": "schemas/security-sources.schema.json",
     "catalog/clients.yaml": "schemas/clients.schema.json",
     "locks/skills.lock.yaml": "schemas/lock.schema.json",
     "locks/mcp.lock.yaml": "schemas/lock.schema.json",

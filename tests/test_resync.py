@@ -139,7 +139,7 @@ def test_resync_uses_confirmed_docker_routes_only_when_profile_is_usable(
     assert (report.docker_mcp_skipped is None) is uses_docker
 
 
-def test_resync_fails_if_required_native_mcp_installation_fails_without_docker(
+def test_resync_continues_if_required_native_mcp_installation_fails_without_docker(
     native_mcp_environment, monkeypatch,
 ):
     repository, paths, _ = native_mcp_environment
@@ -147,8 +147,10 @@ def test_resync_fails_if_required_native_mcp_installation_fails_without_docker(
     find_executable = shutil.which
     monkeypatch.setattr(shutil, "which", lambda name: None if name in {"npx", "docker"} else find_executable(name))
 
-    with pytest.raises(AgentKitError, match="MCP installation: context7"):
-        resync(repository, paths, update_kit=False, install_security=False)
+    report = resync(repository, paths, update_kit=False, install_security=False)
+    assert any('MCP installation: context7' in message for message in report.warnings)
+    assert (paths.state / 'effective-environment.json').is_file()
+    assert any(row['status'] != 'ACTIVE' and row['id'] == 'context7' for row in report.mcp)
 
 
 @pytest.mark.parametrize(("client", "failure"), [
@@ -157,7 +159,7 @@ def test_resync_fails_if_required_native_mcp_installation_fails_without_docker(
     ("cline", "write"),
     ("opencode", "write"),
 ])
-def test_resync_fails_if_required_native_mcp_registration_fails_without_docker(
+def test_resync_continues_if_required_native_mcp_registration_fails_without_docker(
     confirmed_docker_mcp, monkeypatch, client, failure,
 ):
     repository, paths, codex_config = confirmed_docker_mcp
@@ -186,15 +188,15 @@ def test_resync_fails_if_required_native_mcp_registration_fails_without_docker(
 
     original_config = codex_config.read_text(encoding="utf-8")
 
-    with pytest.raises(AgentKitError, match=rf"client MCP registration: .*{client}/context7"):
-        resync(repository, paths, update_kit=False, install_security=False)
+    report = resync(repository, paths, update_kit=False, install_security=False)
+    assert any(f'{client}/context7' in message for message in report.warnings)
 
     registrations = json.loads((paths.state / "client-mcp-registrations.json").read_text(encoding="utf-8"))
     row = next(item for item in registrations["registrations"] if item.get("mcp") == "context7" and item["client"] == client)
     assert row["status"] == "ERROR"
     assert row["desired_verified"] is False
     assert row["reason"]
-    assert not (paths.state / "effective-environment.json").exists()
+    assert (paths.state / "effective-environment.json").exists()
     if client == "codex":
         assert codex_config.read_text(encoding="utf-8") == original_config
 
@@ -365,21 +367,23 @@ def test_resync_updates_project_skills_before_client_sync(monkeypatch, resync_en
                for value in ("password", "token=private", "user:"))
 
 
-def test_resync_propagates_initial_project_skills_failure(monkeypatch, resync_environment) -> None:
+def test_resync_continues_after_initial_project_skills_failure(monkeypatch, resync_environment) -> None:
     env = resync_environment
 
     class FailedProjectSkills:
         def resync(self):
             raise AgentKitError("initial fetch failed")
 
+        def status(self):
+            raise AgentKitError('project skills not yet installed')
+
     monkeypatch.setattr(resync_module, "ProjectSkillRepositoryManager",
                         lambda *_args: FailedProjectSkills(), raising=False)
 
-    with pytest.raises(AgentKitError, match="initial fetch failed"):
-        resync(env.repository, env.paths, project=env.project, update_kit=False)
-
-    assert env.published_projects == []
-    assert not (env.paths.state / "effective-environment.json").exists()
+    report = resync(env.repository, env.paths, project=env.project, update_kit=False)
+    assert any('initial fetch failed' in message for message in report.warnings)
+    assert env.published_projects == [env.project, env.project]
+    assert (env.paths.state / "effective-environment.json").exists()
 
 
 def test_resync_without_project_skips_project_skills(monkeypatch, resync_environment) -> None:
@@ -541,6 +545,38 @@ def test_model_adapter_configuration_required_is_reported_as_warning(monkeypatch
     })
     report = resync(env.repository, env.paths, update_kit=False)
     assert any("opencode models: CONFIG_REQUIRED: unknown provider ownership" == item for item in report.warnings)
+
+
+@pytest.mark.parametrize('component', ['external', 'mcp', 'native-skills', 'native-instructions', 'native-mcp', 'models'])
+def test_component_installation_exceptions_do_not_block_kit(monkeypatch, resync_environment, component):
+    env = resync_environment
+
+    def fail(*_args, **_kwargs):
+        raise AgentKitError('component download blocked by corporate VPN')
+
+    if component == 'external':
+        monkeypatch.setattr(resync_module.ExternalSkillManager, 'resync', fail)
+    elif component == 'mcp':
+        monkeypatch.setattr(resync_module.McpManager, 'install', fail)
+    else:
+        name = {'native-skills': 'expose_native_skills', 'native-instructions': 'expose_native_instructions',
+                'native-mcp': 'register_native_mcp', 'models': 'sync_client_models'}[component]
+        monkeypatch.setattr(resync_module, name, fail)
+    report = resync(env.repository, env.paths, update_kit=False)
+    assert any('corporate VPN' in message for message in report.warnings)
+    assert 'clients' in env.calls
+    assert (env.paths.state / 'effective-environment.json').is_file()
+
+
+def test_failed_external_candidate_is_reported_without_claiming_activation(monkeypatch, resync_environment):
+    env = resync_environment
+    state = [{'id': 'blocked-skill', 'status': 'BLOCKED'}]
+    monkeypatch.setattr(resync_module.ExternalSkillManager, 'resync', lambda *_args, **_kwargs: state)
+    monkeypatch.setattr(resync_module.ExternalSkillManager, 'list', lambda *_args: state)
+    report = resync(env.repository, env.paths, update_kit=False)
+    assert report.skills == state
+    assert any('не ACTIVE' in message for message in report.warnings)
+    assert 'clients' in env.calls
 
 
 def test_resync_registers_client_models_after_client_adapters(monkeypatch, resync_environment) -> None:

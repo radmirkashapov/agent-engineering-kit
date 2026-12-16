@@ -23,6 +23,8 @@ KIT_MCP_ALLOW=codebase-memory,serena,context7
 
 Сначала применяются обычные настройки и YAML-overrides. Затем читаются, по возрастанию приоритета:
 
+Общие адреса security-источников из `catalog/corporate/security-sources.yaml` задают начальные значения для всех устройств fork. Локальные слои ниже их переопределяют.
+
 1. `<checkout-kit>/kit-settings.env` — удобно заполнить до bootstrap.
 2. `<data>/kit-settings.env` — персональные настройки независимо от checkout.
 3. `<data>/overrides/projects/<project-id>/kit-settings.env` — настройки текущего logical project.
@@ -32,6 +34,21 @@ KIT_MCP_ALLOW=codebase-memory,serena,context7
 Никакие файлы не копируются в YAML-overrides. Удаление строки возвращает предыдущее значение; удаление всего файла убирает его слой. При задании ALLOW или BLOCK для одного типа в более позднем файле заменяется вся пара списков этого типа. Общие сведения об итоговой конфигурации доступны через `agent-kit config explain --help` и JSON-формат config explain.
 
 ## Допустимые значения
+
+`KIT_SECURITY_GITHUB_BASE_URL` и `KIT_SECURITY_PYPI_INDEX_URL` задают адрес зеркала GitHub и индекс Python-пакетов. Это URL без credentials, query и fragment; поддерживаются сетевые адреса и локальный `file://`. Настройки не выполняются как shell-код. Явные переменные `UV_PYTHON_INSTALL_MIRROR`, `UV_DEFAULT_INDEX` или `UV_INDEX_URL` в окружении имеют приоритет для соответствующего загрузчика.
+
+Чтобы разработчикам не задавать адреса на каждом устройстве, измените общий файл в корпоративном fork и распространите его обычным обновлением Kit:
+
+```yaml
+# Общие адреса зеркал без секретов; замените на адреса вашей компании.
+version: 1
+github_base_url: https://nexus.example.org/repository/github.com
+pypi_index_url: https://nexus.example.org/repository/pypi/simple
+```
+
+Зеркало GitHub сохраняет исходные пути: `gitleaks/gitleaks/releases/download/...`, `NVIDIA/SkillEvaluator/archive/...`, `NVIDIA/SkillSpector/archive/...` и `astral-sh/python-build-standalone/releases/download/...`. Набор выбирает нужные версии и архитектуру; скачанные исходники и готовые архивы проверяются по SHA-256 из lock-файла. Python сначала ищется локально в диапазоне 3.12–3.13, включая реестр Windows и кэш uv; при отсутствии один раз подготавливается 3.13 для трёх сканеров. Политики `UV_PYTHON_DOWNLOADS=never/manual` сохраняются. Go требуется только включённому Bumblebee, а не Gitleaks.
+
+Без доступного зеркала или разрешённого исходного сервера установка остаётся незавершённой с явным предупреждением. Автоматический выбор не меняет VPN, политики сети, TLS или контрольные суммы. Повторный resync пробует отсутствующие компоненты снова; проверенные установки и кэш архивов используются повторно. Ошибки установки компонентов и публикации в отдельном клиенте не блокируют работу доступной части Kit.
 
 Boolean-параметры — только `true`/`false`. Списки ID разделяются запятыми. Поддерживаются пары `KIT_SKILLS_ALLOW/BLOCK`, `KIT_AGENTS_ALLOW/BLOCK`, `KIT_RULES_ALLOW/BLOCK`, `KIT_CONVENTIONS_ALLOW/BLOCK`, `KIT_MCP_ALLOW/BLOCK`.
 

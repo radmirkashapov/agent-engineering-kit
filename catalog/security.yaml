@@ -12,8 +12,8 @@ security:
       repository: https://github.com/NVIDIA/SkillEvaluator.git
     installation:
       type: uv-tool
-      python: "3.13"
-      requirement: "skillevaluator[security] @ git+https://github.com/NVIDIA/SkillEvaluator.git@{revision}"
+      python: ">=3.12,<3.14"
+      requirement: "skillevaluator[security] @ {source}"
 
   - id: skillspector
     name: NVIDIA SkillSpector
@@ -25,8 +25,8 @@ security:
       repository: https://github.com/NVIDIA/SkillSpector.git
     installation:
       type: uv-tool
-      python: "3.13"
-      requirement: "skillspector @ git+https://github.com/NVIDIA/SkillSpector.git@{revision}"
+      python: ">=3.12,<3.14"
+      requirement: "skillspector @ {source}"
 
   - id: semgrep
     name: Semgrep Community Edition
@@ -38,7 +38,7 @@ security:
       repository: https://github.com/semgrep/semgrep.git
     installation:
       type: uv-tool
-      python: "3.13"
+      python: ">=3.12,<3.14"
       requirement: "semgrep==1.177.0"
 
   - id: gitleaks
@@ -50,9 +50,9 @@ security:
       type: git
       repository: https://github.com/gitleaks/gitleaks.git
     installation:
-      type: go-install
-      # Upstream repository переименован, но go.mod намеренно сохраняет прежний module path.
-      module: github.com/zricethezav/gitleaks/v8@{version}
+      type: binary-release
+      release_path: gitleaks/gitleaks/releases/download/{version}
+      version_args: [version]
 
   # Bumblebee проверяется при включённой инвентаризации. Native Windows default=false;
   # KIT_BUMBLEBEE_ENABLED=true использует вручную подготовленный WSL2 (Linux runtime).

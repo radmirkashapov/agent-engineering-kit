@@ -142,7 +142,14 @@ def resync(
     project_status = None
     if project:
         project_manager = ProjectSkillRepositoryManager(repository, paths, project)
-        project_status = project_manager.defer(deferred) if unavailable else project_manager.resync()
+        try:
+            project_status = project_manager.defer(deferred) if unavailable else project_manager.resync()
+        except (AgentKitError, OSError) as error:
+            warnings.append('Project skills: ' + redact_diagnostic(str(error)))
+            try:
+                project_status = project_manager.status()
+            except (AgentKitError, OSError):
+                project_status = None
     project_skills = project_status.as_dict() if project_status else None
 
     try:
@@ -167,22 +174,25 @@ def resync(
         skill_state = [item for item in skill_manager.list()
                        if item.get("source") not in {"first-party", "local-override"}]
     else:
-        skill_state = skill_manager.resync(force=force)
-    blocked = [item["id"] for item in skill_state if item.get("status") != Lifecycle.ACTIVE.value]
+        try:
+            skill_state = skill_manager.resync(force=force)
+        except (AgentKitError, OSError) as error:
+            warnings.append('External skills: ' + redact_diagnostic(str(error)))
+            skill_state = skill_manager.list()
+    blocked = [item["id"] for item in skill_state if item.get('enabled', True) and item.get("status") != Lifecycle.ACTIVE.value]
     if blocked and not unavailable:
-        raise AgentKitError(f"Resync остановлен: external skills не ACTIVE: {', '.join(blocked)}")
+        warnings.append(f"External skills не ACTIVE; используются только проверенные версии: {', '.join(blocked)}")
 
     capability_resolution = resolve_effective_policy(repository, paths, project)
     mcp_access_profile = str(capability_resolution.values.get("mcp.access_profile", "readonly"))
     mcp_manager = McpManager(repository, paths)
-    mcp_result = mcp_manager.install(
-        project=project,
-        access_profile=mcp_access_profile,
-        force=force,
-    )
-    if not mcp_result.ok:
-        messages = "; ".join(item.message for item in mcp_result.diagnostics if item.severity == "ERROR")
-        raise AgentKitError(f"Resync остановлен MCP installation: {messages}")
+    mcp_result = None
+    try:
+        mcp_result = mcp_manager.install(project=project, access_profile=mcp_access_profile, force=force)
+    except (AgentKitError, OSError) as error:
+        warnings.append('MCP installation: ' + redact_diagnostic(str(error)))
+    warnings.extend('MCP installation: ' + redact_diagnostic(item.message)
+                    for item in getattr(mcp_result, 'diagnostics', []) if item.severity in {'ERROR', 'WARNING'})
     mcp_state = mcp_manager.list(project, access_profile=mcp_access_profile)
     project_id = project.identifier if project else None
     docker_routes, docker_state, docker_mcp_skipped = DockerMcpToolkit(repository, paths).routing_for_resync(project_id)
@@ -195,30 +205,37 @@ def resync(
     )
     # Model adapters own only endpoint and model metadata. Credentials remain
     # in each client's own environment or secure storage.
-    model_reports = sync_client_models(repository, paths)
+    try:
+        model_reports = sync_client_models(repository, paths)
+    except (AgentKitError, OSError) as error:
+        warnings.append('Client models: ' + redact_diagnostic(str(error)))
+        model_reports = {}
     warnings.extend(f"{client} models: CONFIG_REQUIRED: {redact_diagnostic(item.get('reason') or item.get('path', ''))}"
                     for client, item in (model_reports or {}).items() if item.get("status") == "CONFIG_REQUIRED")
     incomplete: list[str] = []
     if expose_native:
-        generated.extend(expose_native_skills(repository, paths, project=project, project_id=project_id))
-        if agent_kit_enabled:
-            # Сохраняем совместимость с внешними адаптерами старого API.
-            generated.extend(expose_native_instructions(repository, paths))
-        else:
-            generated.extend(expose_native_instructions(
-                repository,
-                paths,
-                agent_kit_enabled=False,
-            ))
-        registration_path = register_native_mcp(
-            repository,
-            paths,
-            project=project,
-            access_profile=mcp_access_profile,
-            docker_routing=(docker_routes, docker_state),
-        )
-        generated.append(registration_path)
-        registrations = json.loads(registration_path.read_text(encoding="utf-8")).get("registrations", [])
+        try:
+            generated.extend(expose_native_skills(repository, paths, project=project, project_id=project_id))
+        except (AgentKitError, OSError) as error:
+            warnings.append('Client skills: ' + redact_diagnostic(str(error)))
+        try:
+            if agent_kit_enabled:
+                # Сохраняем совместимость с внешними адаптерами старого API.
+                generated.extend(expose_native_instructions(repository, paths))
+            else:
+                generated.extend(expose_native_instructions(repository, paths, agent_kit_enabled=False))
+        except (AgentKitError, OSError) as error:
+            warnings.append('Client instructions: ' + redact_diagnostic(str(error)))
+        registrations = []
+        try:
+            registration_path = register_native_mcp(
+                repository, paths, project=project, access_profile=mcp_access_profile,
+                docker_routing=(docker_routes, docker_state),
+            )
+            generated.append(registration_path)
+            registrations = json.loads(registration_path.read_text(encoding="utf-8")).get("registrations", [])
+        except (AgentKitError, OSError, json.JSONDecodeError) as error:
+            warnings.append('Client MCP registration: ' + redact_diagnostic(str(error)))
         required_mcp = {
             item["id"]
             for item, _ in mcp_manager.desired(project, access_profile=mcp_access_profile)
@@ -226,14 +243,14 @@ def resync(
         }
         registration_errors = [
             item for item in registrations
-            if item.get("mcp") in required_mcp and item.get("status") == Lifecycle.ERROR.value
+            if item.get("status") == Lifecycle.ERROR.value
         ]
         if registration_errors:
             details = "; ".join(
                 f"{item.get('client')}/{item.get('mcp')}: {item.get('reason') or 'registration error'}"
                 for item in registration_errors
             )
-            raise AgentKitError(f"Resync остановлен client MCP registration: {details}")
+            warnings.append('Client MCP registration: ' + redact_diagnostic(details))
         incomplete = []
         for item in registrations:
             if item.get("status") not in {"AUTH_REQUIRED", "CONFIG_REQUIRED"} or not item.get("mcp"):
@@ -288,6 +305,6 @@ def resync(
         current_revision, security_state, skill_inventory, mcp_state,
         [str(path) for path in generated], changed, incomplete, project_skills,
         docker_mcp_skipped=docker_mcp_skipped,
-        warnings=warnings + [item.message for item in getattr(mcp_result, 'diagnostics', []) if item.severity == 'WARNING'],
+        warnings=warnings,
         env_imports=env_imports,
     )

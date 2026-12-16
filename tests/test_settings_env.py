@@ -67,3 +67,26 @@ def test_bumblebee_setting_respects_project_layer_and_boolean_validation(tmp_pat
     atomic_write(tmp_path / "kit-settings.env", "KIT_BUMBLEBEE_ENABLED=invalid\n")
     with pytest.raises(AgentKitError):
         read_settings(tmp_path, root)
+
+
+def test_security_mirror_settings_preserve_layering_and_reject_credentials(tmp_path):
+    root = tmp_path / 'data/overrides'
+    atomic_write(tmp_path / 'kit-settings.env', 'KIT_SECURITY_GITHUB_BASE_URL=https://nexus.example.test/github/\n')
+    atomic_write(root.parent / 'kit-settings.env', 'KIT_SECURITY_GITHUB_BASE_URL=file:///C:/mirror\n')
+    assert read_settings(tmp_path, root)['KIT_SECURITY_GITHUB_BASE_URL'] == 'file:///C:/mirror'
+    atomic_write(root.parent / 'kit-settings.env', 'KIT_SECURITY_GITHUB_BASE_URL=https://user:fixture-password-42@example.test\n')
+    with pytest.raises(AgentKitError) as observed:
+        read_settings(tmp_path, root)
+    assert 'fixture-password-42' not in str(observed.value)
+
+
+def test_corporate_security_sources_apply_to_all_devices_with_local_override(tmp_path):
+    from conftest import write_yaml
+    write_yaml(tmp_path / 'catalog/corporate/security-sources.yaml', {
+        'version': 1, 'github_base_url': 'https://nexus.example.test/github',
+    })
+    for device in ('windows', 'linux'):
+        root = tmp_path / device / 'overrides'
+        assert read_settings(tmp_path, root)['KIT_SECURITY_GITHUB_BASE_URL'] == 'https://nexus.example.test/github'
+    atomic_write(tmp_path / 'windows/kit-settings.env', 'KIT_SECURITY_GITHUB_BASE_URL=file:///C:/mirror\n')
+    assert read_settings(tmp_path, tmp_path / 'windows/overrides')['KIT_SECURITY_GITHUB_BASE_URL'] == 'file:///C:/mirror'

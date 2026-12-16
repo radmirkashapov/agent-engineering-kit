@@ -820,6 +820,10 @@ def test_missing_cli_does_not_block_codex_config_sync(tmp_path: Path, monkeypatc
     repository = Path(__file__).resolve().parents[1]
     data = tmp_path / "data"
     paths = KitPaths(repository, data, data / "runtime", data / "projects", data / "overrides")
+    home = tmp_path / 'home'
+    monkeypatch.setattr(Path, 'home', lambda: home)
+    monkeypatch.setenv('CODEX_HOME', str(home / '.codex'))
+    monkeypatch.setenv('CLINE_MCP_SETTINGS_PATH', str(home / '.cline/settings.json'))
     state_path = paths.state / "client-mcp-registrations.json"
     state_path.parent.mkdir(parents=True)
     state_path.write_text(
@@ -832,7 +836,9 @@ def test_missing_cli_does_not_block_codex_config_sync(tmp_path: Path, monkeypatc
 
     rows = json.loads(state_path.read_text(encoding="utf-8"))["registrations"]
     preserved = next(row for row in rows if row.get("client") == "codex" and row.get("mcp") == "context7")
-    assert preserved["status"] == "ACTIVE"
+    assert preserved["status"] == "ERROR"
+    assert 'не установлен' in preserved['reason']
+    assert (home / '.codex/config.toml').exists()
 
 
 def test_instruction_bridge_preserves_user_text_and_is_idempotent(tmp_path: Path) -> None:
