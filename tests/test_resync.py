@@ -523,6 +523,26 @@ def test_only_failed_optional_tool_does_not_defer_skill_updates(monkeypatch, res
     assert not any("отложено" in message for message in report.warnings)
 
 
+def test_report_includes_first_party_skills_without_external_installations(monkeypatch, resync_environment, capsys):
+    env = resync_environment
+    inventory = [{"id": "first-party-skill", "source": "first-party", "status": "ACTIVE"}]
+    monkeypatch.setattr(resync_module.ExternalSkillManager, "list", lambda *_: inventory)
+    monkeypatch.setattr(resync_module, "sync_client_models", lambda *_: None)
+    report = resync(env.repository, env.paths, update_kit=False)
+    assert report.skills == inventory
+    _print_resync_report(report)
+    assert "Skills: 1" in capsys.readouterr().out
+
+
+def test_model_adapter_configuration_required_is_reported_as_warning(monkeypatch, resync_environment):
+    env = resync_environment
+    monkeypatch.setattr(resync_module, "sync_client_models", lambda *_: {
+        "opencode": {"status": "CONFIG_REQUIRED", "reason": "unknown provider ownership"},
+    })
+    report = resync(env.repository, env.paths, update_kit=False)
+    assert any("opencode models: CONFIG_REQUIRED: unknown provider ownership" == item for item in report.warnings)
+
+
 def test_resync_registers_client_models_after_client_adapters(monkeypatch, resync_environment) -> None:
     env = resync_environment
     monkeypatch.setattr(

@@ -195,7 +195,9 @@ def resync(
     )
     # Model adapters own only endpoint and model metadata. Credentials remain
     # in each client's own environment or secure storage.
-    sync_client_models(repository, paths)
+    model_reports = sync_client_models(repository, paths)
+    warnings.extend(f"{client} models: CONFIG_REQUIRED: {redact_diagnostic(item.get('reason') or item.get('path', ''))}"
+                    for client, item in (model_reports or {}).items() if item.get("status") == "CONFIG_REQUIRED")
     incomplete: list[str] = []
     if expose_native:
         generated.extend(expose_native_skills(repository, paths, project=project, project_id=project_id))
@@ -241,11 +243,12 @@ def resync(
 
     previous_path = paths.state / "effective-environment.json"
     previous = previous_path.read_text(encoding="utf-8") if previous_path.exists() else ""
+    skill_inventory = skill_manager.list()
     effective = build_session_manifest(
         revision=current_revision,
         project_id=project.identifier if project else None,
         security=security_state,
-        skills=skill_manager.list(),
+        skills=skill_inventory,
         mcp=mcp_state,
         clients=[str(path) for path in generated],
         harness=resolve_harness(
@@ -282,7 +285,7 @@ def resync(
             install_memory_hooks(root)
         enqueue(project, paths)
     return ResyncReport(
-        current_revision, security_state, skill_state, mcp_state,
+        current_revision, security_state, skill_inventory, mcp_state,
         [str(path) for path in generated], changed, incomplete, project_skills,
         docker_mcp_skipped=docker_mcp_skipped,
         warnings=warnings + [item.message for item in getattr(mcp_result, 'diagnostics', []) if item.severity == 'WARNING'],

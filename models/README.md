@@ -39,7 +39,7 @@ models:
       tool_use: true
 ```
 
-После изменения каталога выполните `agent-kit models sync`. Codex получает endpoint и сохраняет существующий `env_key`. OpenCode получает отдельный системный managed config: пользовательский `opencode.json` или `opencode.jsonc` не читается и не меняется, а OpenCode объединяет оба слоя. Если для записи system-level config недостаточно прав, результат содержит `CONFIG_REQUIRED`. Cline, Claude Code и Claude Desktop не редактируются: подробности даёт `agent-kit models explain <client>`.
+После изменения каталога выполните `agent-kit models sync`. Codex получает endpoint и сохраняет существующий `env_key`. OpenCode получает управляемые записи в пользовательском `opencode.json` или существующем `opencode.jsonc`: для V1 используется `provider` с `options`, для V2 — `providers` с `settings`. Поколение определяется установленным CLI; ключи и чужие поставщики сохраняются, известные набору записи переносятся между форматами. Cline получает управляемый каталог поставщиков и моделей. Claude Code и Claude Desktop не редактируются: подробности даёт `agent-kit models explain <client>`. Ошибка записи или невозможность безопасной миграции отражается как `CONFIG_REQUIRED`.
 
 Предпочтительный контракт skill — `requires.model_capabilities`; конкретную модель выбирает механизм разрешения. Явные поля `model.preferred` и `model.allowed` разрешены для роли агента, когда нужна воспроизводимость.
 

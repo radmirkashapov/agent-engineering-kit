@@ -27,6 +27,7 @@ from .io import atomic_write, load_json, load_yaml, markdown_frontmatter
 from .paths import KitPaths, ensure_runtime
 from .overrides import apply_local_overrides
 from .process import run_command
+from .opencode_config import config_major
 from .projects import LogicalProject
 from .project_skills import ProjectSkillRepositoryManager, redact_url
 from .result import ValidationResult
@@ -118,13 +119,25 @@ def _sync_opencode_mcp(
 
     config_path = _opencode_config_path(home or Path.home())
     document = _load_opencode_config(config_path)
+    major = config_major(document)
+    previous = json.dumps(document, ensure_ascii=False, sort_keys=True)
     mcp = document.setdefault("mcp", {})
     if not isinstance(mcp, dict):
         raise AgentKitError(f"OpenCode mcp должен быть object: {config_path}")
-    servers = mcp.setdefault("servers", {})
+    nested = mcp.get("servers", {})
+    # A user may have a server literally named "servers" in the flat V1 map.
+    envelope = isinstance(nested, dict) and not isinstance(nested.get("type"), str)
+    if major == 2 and not envelope:
+        raise AgentKitError(f"OpenCode mcp.servers занят пользовательским сервером V1: {config_path}")
+    servers = mcp.setdefault("servers", {}) if major == 2 else mcp
     if not isinstance(servers, dict):
         raise AgentKitError(f"OpenCode mcp.servers должен быть object: {config_path}")
-    previous = json.dumps(servers, ensure_ascii=False, sort_keys=True)
+    other = mcp if major == 2 else nested if envelope else {}
+    for name in list(other):
+        if name.startswith("agent-kit-"):
+            del other[name]
+    if major == 1 and envelope and "servers" in mcp and not nested:
+        del mcp["servers"]
     expected_names = {str(item.get("registration_name", f"agent-kit-{identifier}")) for identifier, item in desired.items()}
     for name in list(servers):
         if isinstance(name, str) and name.startswith("agent-kit-") and name not in expected_names:
@@ -147,13 +160,14 @@ def _sync_opencode_mcp(
             )
             entry = {"type": "local", "command": [command, *args]}
         if timeout := item.get("client_timeout"):
-            entry["timeout"] = timeout
-        if item.get("direct_tool_exposure"):
+            entry["timeout"] = ((max(timeout.values()) if isinstance(timeout, dict) else timeout) if major == 1
+                                else timeout if isinstance(timeout, dict) else {"catalog": timeout, "execution": timeout})
+        if major == 2 and item.get("direct_tool_exposure"):
             entry["codemode"] = False
         # Пользовательские поля чужих MCP не читаются и не меняются; managed
         # server целиком принадлежит Kit и атомарно приводится к desired state.
         servers[name] = entry
-    changed = previous != json.dumps(servers, ensure_ascii=False, sort_keys=True) or not config_path.is_file()
+    changed = previous != json.dumps(document, ensure_ascii=False, sort_keys=True) or not config_path.is_file()
     if changed:
         _write_mcp_config(config_path, json.dumps(document, ensure_ascii=False, indent=2) + "\n")
     return "SYNCED", changed, str(config_path)
@@ -776,9 +790,28 @@ def _managed_link(target: Path, source: Path, paths: KitPaths) -> None:
         atomic_write(target / ".agent-kit-managed.json", json.dumps({"source": str(source)}, ensure_ascii=False) + "\n")
 
 
+def _sync_opencode_skill_paths(paths: KitPaths, home: Path, shared: Path) -> Path:
+    """Явно подключить глобальную публикацию, сохранив пользовательские paths/URLs."""
+    config_path = _opencode_config_path(home)
+    document = _load_opencode_config(config_path)
+    configured = document.get("skills", {})
+    if isinstance(configured, list) and all(isinstance(item, str) for item in configured):
+        updated = list(dict.fromkeys([*configured, str(shared)]))
+    elif isinstance(configured, dict):
+        folders = configured.get("paths", [])
+        if not isinstance(folders, list) or not all(isinstance(item, str) for item in folders):
+            raise AgentKitError(f"OpenCode skills.paths должен быть списком путей: {config_path}")
+        updated = {**configured, "paths": list(dict.fromkeys([*folders, str(shared)]))}
+    else:
+        raise AgentKitError(f"Некорректный OpenCode skills: {config_path}")
+    if updated != configured:
+        atomic_write(config_path, json.dumps({**document, "skills": updated}, ensure_ascii=False, indent=2) + "\n")
+    return config_path
+
+
 def expose_native_skills(
     repository: Path, paths: KitPaths, *, roots: tuple[Path, ...] | None = None,
-    project: LogicalProject | None = None, project_id: str | None = None,
+    project: LogicalProject | None = None, project_id: str | None = None, home: Path | None = None,
 ) -> list[Path]:
     """Подключить shared skills к официальным user-level discovery paths."""
     sync_clients(repository, paths, project=project, project_id=project_id)
@@ -812,9 +845,10 @@ def expose_native_skills(
                     target.unlink()
         atomic_write(exposure_state, json.dumps({'paths': project_exposures}))
     shared = paths.installations / "clients" / "shared" / "skills"
+    user_home = home or Path.home()
     discovery_roots = roots or (
-        Path.home() / ".agents" / "skills",  # Codex и OpenCode читают этот Agent Skills scope.
-        Path.home() / ".claude" / "skills",
+        user_home / ".agents" / "skills",  # Codex и OpenCode читают этот Agent Skills scope.
+        user_home / ".claude" / "skills",
     )
     exposed: list[Path] = []
     for root in discovery_roots:
@@ -843,6 +877,8 @@ def expose_native_skills(
         elif managed_copy:
             shutil.rmtree(stale)
     atomic_write(state_path, json.dumps({"version": 1, "paths": sorted(desired_paths)}, ensure_ascii=False, indent=2) + "\n")
+    if roots is None or home is not None:
+        exposed.append(_sync_opencode_skill_paths(paths, user_home, shared))
     return exposed
 
 
