@@ -30,8 +30,12 @@ Move-Item -Force -Path $PointerTemporary -Destination $Pointer
 
 python (Join-Path $Repository "bootstrap/agent_kit.py") --module repository_env $Repository
 if ($LASTEXITCODE -ne 0) { throw "Не удалось синхронизировать env-файлы Kit" }
-python (Join-Path $Repository "bootstrap/agent_kit.py") models sync
-if ($LASTEXITCODE -ne 0) { throw "Не удалось синхронизировать модели клиентов" }
+try {
+    python (Join-Path $Repository "bootstrap/agent_kit.py") models sync
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Не удалось синхронизировать модели клиентов; установка Kit продолжается." -WarningAction Continue }
+} catch {
+    Write-Warning "Не удалось синхронизировать модели клиентов; установка Kit продолжается." -WarningAction Continue
+}
 
 # Заполненные настройки сразу применяются той же синхронизацией, что и в CLI.
 if ((Test-Path (Join-Path $Repository "kit-settings.env")) -or (Test-Path (Join-Path $DataHome "kit-settings.env"))) {

@@ -110,7 +110,7 @@ def test_bootstrap_runs_selected_checkout_even_when_old_package_shadows_installa
     assert environment['PYTHONPATH'] == str(stale)
 
 
-@pytest.mark.parametrize('failed_stage', ['pip', 'repository_env', 'models', 'resync'])
+@pytest.mark.parametrize('failed_stage', ['pip', 'repository_env', 'resync'])
 def test_failed_stage_stops_installation_and_preserves_return_code(installer, checkout, tmp_path, failed_stage, capsys):
     data = tmp_path / 'data'
     pointer = data / 'state/repository-path'
@@ -133,6 +133,62 @@ def test_failed_stage_stops_installation_and_preserves_return_code(installer, ch
     assert len(calls) == ['pip', 'repository_env', 'models', 'resync'].index(failed_stage) + 2
     assert pointer.read_text(encoding='utf-8') == ('previous checkout\n' if failed_stage == 'pip' else str(checkout) + '\n')
     assert 'agent-kit installed' not in capsys.readouterr().out
+
+
+def test_model_sync_failure_warns_and_continues_to_resync(installer, checkout, tmp_path, capsys):
+    (checkout / 'kit-settings.env').touch()
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        if command[0] == 'git':
+            return SimpleNamespace(returncode=0, stdout=str(checkout))
+        return SimpleNamespace(returncode=23 if 'models' in command else 0)
+
+    installer.install(checkout, environment={'AGENT_KIT_DATA_HOME': str(tmp_path / 'data')}, runner=run)
+    assert any('resync' in command for command in calls)
+    output = capsys.readouterr()
+    assert 'WARNING' in output.err and '23' in output.err
+    assert 'agent-kit installed' in output.out
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Requires native PowerShell')
+@pytest.mark.parametrize('shell_name', ['powershell.exe', 'pwsh.exe'])
+def test_native_powershell_install_continues_after_model_failure(tmp_path, shell_name):
+    checkout = tmp_path / 'kit with spaces'
+    bootstrap = checkout / 'bootstrap'
+    bootstrap.mkdir(parents=True)
+    for name in ('agent_kit.py', 'install.ps1'):
+        shutil.copy2(REPOSITORY / 'bootstrap' / name, bootstrap / name)
+    subprocess.run(['git', 'init', '-q', str(checkout)], check=True)
+    (checkout / 'kit-settings.env').touch()
+    modules = tmp_path / 'modules'
+    modules.mkdir()
+    (modules / 'pip.py').write_text('pass\n', encoding='ascii')
+    package = checkout / 'src/agent_engineering_kit'
+    package.mkdir(parents=True)
+    (package / '__init__.py').touch()
+    (package / 'repository_env.py').write_text('pass\n', encoding='ascii')
+    (package / 'cli.py').write_text(
+        'import json, os, sys\n'
+        'with open(os.environ["BOOTSTRAP_TEST_LOG"], "a", encoding="utf-8") as stream:\n'
+        '    stream.write(json.dumps(sys.argv[1:]) + "\\n")\n'
+        'sys.exit(23 if "models" in sys.argv else 0)\n', encoding='ascii',
+    )
+    shell = shutil.which(shell_name)
+    assert shell is not None
+    log = tmp_path / 'calls.jsonl'
+    result = subprocess.run([
+        shell, '-NoProfile', '-NonInteractive', '-Command',
+        "$PSNativeCommandUseErrorActionPreference=$true; & '" + str(bootstrap / 'install.ps1') + "'",
+    ], cwd=tmp_path, env={**os.environ, 'PYTHONPATH': str(modules), 'BOOTSTRAP_TEST_LOG': str(log),
+                          'AGENT_KIT_DATA_HOME': str(tmp_path / 'data'),
+                          'PATH': str(Path(sys.executable).parent) + os.pathsep + os.environ.get('PATH', '')},
+        capture_output=True, text=True, encoding='utf-8', errors='replace')
+    assert result.returncode == 0, result.stderr
+    assert [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()] == [
+        ['models', 'sync'], ['resync', '--no-update'],
+    ]
 
 
 def test_main_reports_failure_and_returns_its_exit_code(installer, monkeypatch, capsys):

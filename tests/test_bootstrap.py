@@ -187,6 +187,32 @@ def test_windows_installer_guards_env_sync_failure_before_client_sync() -> None:
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='Requires a POSIX shell')
+def test_posix_model_sync_failure_warns_and_continues_to_resync(tmp_path):
+    fake_bin = tmp_path / 'bin'
+    fake_bin.mkdir()
+    executable = fake_bin / 'python3'
+    log = tmp_path / 'calls.log'
+    executable.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$FAKE_LOG"\n'
+        'case "$*" in *"models sync"*) exit 23;; esac\nexit 0\n', encoding='utf-8',
+    )
+    executable.chmod(0o700)
+    checkout = tmp_path / 'kit'
+    (checkout / 'bootstrap').mkdir(parents=True)
+    shutil.copy2(REPOSITORY / 'bootstrap/install.sh', checkout / 'bootstrap/install.sh')
+    subprocess.run(['git', 'init', '-q', str(checkout)], check=True)
+    (checkout / 'kit-settings.env').touch()
+    result = subprocess.run(['sh', 'bootstrap/install.sh'], cwd=checkout,
+                            env={**os.environ, 'FAKE_LOG': str(log), 'AGENT_KIT_DATA_HOME': str(tmp_path / 'data'),
+                                 'PATH': str(fake_bin) + os.pathsep + os.environ.get('PATH', '')},
+                            capture_output=True, text=True)
+    assert result.returncode == 0
+    assert 'WARNING' in result.stderr
+    assert 'resync --no-update' in log.read_text(encoding='utf-8')
+    assert 'agent-kit установлен' in result.stdout
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='Requires a POSIX shell')
 @pytest.mark.parametrize('exit_code', [0, 37])
 def test_posix_resync_uses_its_checkout_and_preserves_arguments_and_exit_code(tmp_path, exit_code):
     checkout = tmp_path / 'kit with spaces'
