@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_engineering_kit.git_hygiene import validate_git_hygiene
+from agent_engineering_kit.git_hygiene import GITLEAKS_FINDINGS_EXIT_CODE, validate_git_hygiene
 
 
 IGNORE = """models/user.local.yaml
@@ -90,6 +90,66 @@ def test_git_hygiene_accepts_mcp_credential_example(repository: Path) -> None:
 
 def test_clean_repository_passes(repository: Path) -> None:
     assert validate_git_hygiene(repository).ok
+
+
+def test_missing_optional_gitleaks_does_not_hide_staged_secret(repository, tmp_path):
+    from agent_engineering_kit.paths import KitPaths
+
+    paths = KitPaths(repository, tmp_path, tmp_path / 'runtime', tmp_path / 'projects', tmp_path / 'overrides')
+    (repository / 'settings.txt').write_text('api_key = ' + 'A' * 32, encoding='utf-8')
+    subprocess.run(['git', '-C', repository, 'add', 'settings.txt'], check=True)
+    result = validate_git_hygiene(repository, paths)
+    assert not result.ok
+    assert any(item.severity == 'ERROR' and 'literal secret' in item.message for item in result.diagnostics)
+
+
+@pytest.mark.parametrize('required', [False, True])
+def test_gitleaks_findings_remain_errors_in_optional_and_required_modes(repository, tmp_path, monkeypatch, required):
+    from agent_engineering_kit.paths import KitPaths
+    from agent_engineering_kit.security_tools import SecurityToolManager
+
+    paths = KitPaths(repository, tmp_path, tmp_path / 'runtime', tmp_path / 'projects', tmp_path / 'overrides')
+    binary = tmp_path / 'gitleaks.exe'
+    binary.touch()
+    monkeypatch.setattr(SecurityToolManager, 'executable', lambda *_: binary)
+    original = subprocess.run
+
+    def run(args, **kwargs):
+        if args[0] == str(binary):
+            assert args[-2:] == ['--exit-code', str(GITLEAKS_FINDINGS_EXIT_CODE)]
+            return subprocess.CompletedProcess(args, GITLEAKS_FINDINGS_EXIT_CODE)
+        return original(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'run', run)
+    result = validate_git_hygiene(repository, paths, require_gitleaks=required)
+    assert not result.ok
+    assert sum(item.severity == 'ERROR' and 'обнаружил secret' in item.message for item in result.diagnostics) == 2
+
+
+@pytest.mark.parametrize('required', [False, True])
+@pytest.mark.parametrize('failure', ['launch', 'exit'])
+def test_unavailable_scanner_warns_by_default_and_fails_when_required(repository, tmp_path, monkeypatch, required, failure):
+    from agent_engineering_kit.paths import KitPaths
+    from agent_engineering_kit.security_tools import SecurityToolManager
+
+    paths = KitPaths(repository, tmp_path, tmp_path / 'runtime', tmp_path / 'projects', tmp_path / 'overrides')
+    binary = tmp_path / 'gitleaks.exe'
+    binary.touch()
+    monkeypatch.setattr(SecurityToolManager, 'executable', lambda *_: binary)
+    original = subprocess.run
+
+    def run(args, **kwargs):
+        if args[0] == str(binary):
+            if failure == 'launch':
+                raise OSError('executable blocked')
+            return subprocess.CompletedProcess(args, 2)
+        return original(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'run', run)
+    result = validate_git_hygiene(repository, paths, require_gitleaks=required)
+    assert result.ok is not required
+    assert any(item.severity == ('ERROR' if required else 'WARNING') and 'Managed Gitleaks' in item.message
+               for item in result.diagnostics)
 
 
 def test_static_preflight_skips_broken_binary_and_still_rejects_secrets(repository, tmp_path, monkeypatch):

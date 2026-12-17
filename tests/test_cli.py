@@ -28,6 +28,19 @@ def isolated_data(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return tmp_path
 
 
+@pytest.mark.parametrize('required, expected', [(False, 0), (True, 1)])
+def test_validate_ci_without_gitleaks_is_optional_unless_explicitly_required(isolated_data, capsys, required, expected):
+    arguments = ['validate', '--ci', *(['--require-gitleaks'] if required else [])]
+    assert run(arguments) == expected
+    output = capsys.readouterr().out
+    severity = 'ERROR' if required else 'WARNING'
+    assert any(line.startswith(severity) and 'Managed Gitleaks не установлен' in line for line in output.splitlines())
+    assert 'Go не требуется' in output
+    assert 'требуются Go и uv' not in output
+    if not required:
+        assert 'Результат: OK с ограничениями' in output
+
+
 def _write_skill_source(path: Path, *, description: str = "Локальная проверка результата.") -> Path:
     path.mkdir(parents=True)
     (path / "SKILL.md").write_text(

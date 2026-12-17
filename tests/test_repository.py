@@ -83,12 +83,13 @@ def test_repository_passes_ci_validation(tmp_path: Path) -> None:
     assert result.ok, "\n".join(item.render() for item in result.diagnostics)
 
 
-def test_preinstall_validation_allows_missing_scanner_but_ci_still_requires_it(tmp_path: Path) -> None:
+def test_portable_validation_warns_without_scanner_but_strict_mode_requires_it(tmp_path: Path) -> None:
     repository = Path(__file__).resolve().parents[1]
     paths = KitPaths(repository, tmp_path, tmp_path / "runtime", tmp_path / "projects", tmp_path / "overrides")
-    preflight = validate(repository, paths, "git-hygiene", include_local=False, require_gitleaks=False)
+    preflight = validate(repository, paths, "git-hygiene", include_local=False)
     assert preflight.ok
-    strict = validate(repository, paths, "git-hygiene", include_local=False)
+    assert any(item.severity == 'WARNING' and 'не выполнено' in item.message for item in preflight.diagnostics)
+    strict = validate(repository, paths, "git-hygiene", include_local=False, require_gitleaks=True)
     assert not strict.ok
     assert any("Managed Gitleaks не установлен" in item.message for item in strict.diagnostics)
 

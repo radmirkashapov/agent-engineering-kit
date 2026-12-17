@@ -547,6 +547,21 @@ def test_model_adapter_configuration_required_is_reported_as_warning(monkeypatch
     assert any("opencode models: CONFIG_REQUIRED: unknown provider ownership" == item for item in report.warnings)
 
 
+def test_gitleaks_execution_warning_remains_visible_in_resync_report(monkeypatch, resync_environment):
+    env = resync_environment
+    monkeypatch.setattr(resync_module.SecurityToolManager, 'status', lambda *_: [{'id': 'gitleaks', 'status': 'ACTIVE'}])
+    monkeypatch.setattr(resync_module, 'sync_client_models', lambda *_: None)
+
+    def checked(*_args, **_kwargs):
+        result = ValidationResult()
+        result.warning('git-hygiene', 'Managed Gitleaks не удалось запустить; сканирование не выполнено')
+        return result
+
+    monkeypatch.setattr(resync_module, 'validate', checked)
+    report = resync(env.repository, env.paths, update_kit=False)
+    assert any('сканирование не выполнено' in warning for warning in report.warnings)
+
+
 @pytest.mark.parametrize('component', ['external', 'mcp', 'native-skills', 'native-instructions', 'native-mcp', 'models'])
 def test_component_installation_exceptions_do_not_block_kit(monkeypatch, resync_environment, component):
     env = resync_environment
