@@ -36,7 +36,7 @@ jobs:
       - name: Установить package и test dependencies
         run: python -m pip install -e '.[dev]'
       - name: Проверить corporate baseline без local overrides
-        run: agent-kit validate --ci
+        run: agent-kit validate --ci --require-gitleaks
       - name: Запустить tests
         run: pytest
 
@@ -54,7 +54,7 @@ jobs:
       - name: Установить зависимости проверок
         run: python -m pip install -e ".[dev]"
       - name: Проверить установщик без PowerShell
-        run: python -m pytest -q tests/test_windows_bootstrap.py tests/test_executables.py tests/test_mcp_manager.py::test_windows_pinned_release_uses_git_bash_without_powershell tests/test_resync.py::test_missing_security_does_not_block_clients_or_activate_unchecked_skills tests/test_opencode_config.py tests/test_security_artifacts.py
+        run: python -m pytest -q tests/test_windows_bootstrap.py tests/test_executables.py tests/test_mcp_manager.py::test_windows_pinned_release_uses_git_bash_without_powershell tests/test_resync.py::test_missing_security_does_not_block_clients_or_activate_unchecked_skills tests/test_opencode_config.py tests/test_security_artifacts.py tests/test_cli.py::test_validate_ci_without_gitleaks_is_optional_unless_explicitly_required tests/test_git_hygiene.py::test_unavailable_scanner_warns_by_default_and_fails_when_required tests/test_git_hygiene.py::test_gitleaks_findings_remain_errors_in_optional_and_required_modes
 
   opencode-config:
     runs-on: ubuntu-latest

@@ -129,6 +129,7 @@ def resync(
         if not scanned.ok:
             messages = "; ".join(item.message for item in scanned.diagnostics if item.severity == "ERROR")
             raise AgentKitError(f"Resync остановлен repository security validation: {messages}")
+        warnings.extend(item.message for item in getattr(scanned, 'diagnostics', []) if item.severity == 'WARNING')
     else:
         warnings.append("Managed Gitleaks недоступен или не проверен: сканирование Git history/staged patch "
                         "не выполнено; filename и staged regex checks выполнены")

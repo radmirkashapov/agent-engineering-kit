@@ -127,6 +127,8 @@ def _parser() -> argparse.ArgumentParser:
     check = subs.add_parser("validate", help="Проверить repository и effective policy")
     check.add_argument("target", nargs="?", default="all", choices=["all", *VALIDATORS])
     check.add_argument("--ci", action="store_true", help="Исключить user-local inputs; project-skills проверяются без fetch")
+    check.add_argument('--require-gitleaks', action='store_true',
+                       help='Считать отсутствие managed Gitleaks ошибкой в git-hygiene/all; используйте в CI pipeline')
     subs.add_parser("doctor", help="Проверить installation и runtime")
     models = subs.add_parser("models", help="Регистрировать модели в поддерживаемых клиентах").add_subparsers(
         dest="models_command", required=True,
@@ -423,7 +425,12 @@ def _parser() -> argparse.ArgumentParser:
 def _render_result(result) -> int:
     for diagnostic in result.diagnostics:
         print(diagnostic.render())
-    print("Результат: OK" if result.ok else "Результат: ERROR")
+    if not result.ok:
+        print('Результат: ERROR')
+    elif any(item.severity == 'WARNING' for item in result.diagnostics):
+        print('Результат: OK с ограничениями')
+    else:
+        print('Результат: OK')
     return 0 if result.ok else 1
 
 
@@ -827,7 +834,8 @@ def run(argv: list[str] | None = None) -> int:
             print("Agent Engineering Kit включён" if state.enabled else "Agent Engineering Kit отключён")
             return 0
         if args.command == "validate":
-            return _render_result(validate(repository, paths, args.target, include_local=not args.ci))
+            return _render_result(validate(repository, paths, args.target, include_local=not args.ci,
+                                           require_gitleaks=args.require_gitleaks))
         if args.command == "doctor":
             return _render_result(doctor(repository, paths))
         if args.command == "git":

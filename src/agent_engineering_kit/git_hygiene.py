@@ -29,6 +29,7 @@ SECRET_PATTERNS = (".env", ".env.*", "secrets/**", "*.token", "*.secret", "*.pem
 MCP_CREDENTIAL_PATTERNS = ("mcp-creds.env", "mcp-creds.*.env")
 SKILL_CREDENTIAL_PATTERNS = ("skills.env", "skills.*.env", "skills-creds.env", "skills-creds.*.env", "skiils-creds.env")
 STAGED_SECRET = re.compile(r"(?i)^\+.*(token|secret|password|api[_-]?key)\s*[:=]\s*['\"]?[A-Za-z0-9_./+=-]{16,}")
+GITLEAKS_FINDINGS_EXIT_CODE = 10
 
 
 def _git(repository: Path, *arguments: str) -> tuple[int, list[str]]:
@@ -102,15 +103,31 @@ def validate_git_hygiene(repository: Path, paths: KitPaths | None = None, *, req
             "git-hygiene", "Проверка Managed Gitleaks отложена; выполнены filename и staged regex checks",
         )
     elif gitleaks and gitleaks.is_file():
-        scan = subprocess.run([str(gitleaks), "git", str(repository), "--redact", "--no-banner"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        if scan.returncode != 0:
-            result.error("git-hygiene", "Managed Gitleaks обнаружил secret в Git history/current revision")
-        staged_scan = subprocess.run([str(gitleaks), "stdin", "--redact", "--no-banner"], input=staged_patch, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        if staged_scan.returncode != 0:
-            result.error("git-hygiene", "Managed Gitleaks обнаружил secret в staged patch")
+        scans = ((['git', str(repository)], None, 'Git history/current revision'),
+                 (['stdin'], staged_patch, 'staged patch'))
+        for arguments, patch, label in scans:
+            try:
+                scan = subprocess.run(
+                    [str(gitleaks), *arguments, '--redact', '--no-banner', '--exit-code', str(GITLEAKS_FINDINGS_EXIT_CODE)],
+                    **({'input': patch, 'text': True} if patch is not None else {}),
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+                )
+            except OSError:
+                (result.error if require_gitleaks else result.warning)(
+                    'git-hygiene', 'Managed Gitleaks не удалось запустить; сканирование Git history/staged patch не выполнено',
+                )
+                break
+            if scan.returncode == GITLEAKS_FINDINGS_EXIT_CODE:
+                result.error('git-hygiene', f'Managed Gitleaks обнаружил secret в {label}')
+            elif scan.returncode != 0:
+                (result.error if require_gitleaks else result.warning)(
+                    'git-hygiene', f'Managed Gitleaks: ошибка выполнения (код {scan.returncode}); сканирование {label} не завершено',
+                )
     elif paths:
         message = ("Managed Gitleaks не установлен; выполнены filename и staged regex checks. "
-                   "Запустите agent-kit security install (требуются Go и uv в PATH)")
+                   "Сканирование Git history и staged patch через Gitleaks не выполнено. "
+                   "Установка: python bootstrap/agent_kit.py security install "
+                   "(Gitleaks поставляется готовым архивом с SHA-256 по lock; Go не требуется)")
         (result.error if require_gitleaks else result.warning)("git-hygiene", message)
     if result.ok:
         result.info("git-hygiene", "Tracked/staged файлы и defensive .gitignore безопасны")
