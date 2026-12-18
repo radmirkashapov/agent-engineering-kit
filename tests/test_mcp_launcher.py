@@ -440,7 +440,7 @@ def test_native_windows_npx_launcher_preserves_stdio_argv_and_exit_code(tmp_path
     write_private_vault(paths, "SOURCE=test-only-token\n")
     # Existing v2 contracts containing npx.CMD also work without regeneration.
     executable, launcher_args = registration_command(paths, sample_item() | {"args": args}, command)
-    assert "test-only-token" not in Path(launcher_args[2]).read_text()
+    assert "test-only-token" not in Path(launcher_args[2]).read_text(encoding="utf-8")
     completed = subprocess.run([executable, *launcher_args], input='{"jsonrpc":"2.0"}\n',
                                capture_output=True, text=True, encoding="utf-8")
     assert completed.returncode == exit_code, completed.stderr
