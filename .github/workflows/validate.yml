@@ -114,7 +114,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Установить зависимости проверок
         run: python -m pip install -e ".[dev]"
       - name: Проверить нативный поиск executable и передачу аргументов
         run: python -m pytest -q tests/test_process.py
+      - name: Проверить Windows MCP launcher и настоящий npx
+        run: python -m pytest -q tests/test_mcp_launcher.py -k windows

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -329,3 +330,135 @@ def test_contract_rejects_noncanonical_data_home(tmp_path):
     contract.write_text(json.dumps(document))
     with pytest.raises(AgentKitError):
         launcher.launch(contract, paths=paths, exec_process=lambda *args: pytest.fail("exec called"))
+
+
+@pytest.mark.parametrize("name", ["npx.CMD", "npm.cmd", "npx", "npx.ps1"])
+@pytest.mark.parametrize("modern", [False, True])
+def test_windows_npm_shims_use_node_without_shell(tmp_path, monkeypatch, name, modern):
+    root = tmp_path / "node with spaces (тест)"
+    npm_bin = root / "node_modules/npm/bin"
+    npm_bin.mkdir(parents=True)
+    product = name.split(".")[0]
+    script = npm_bin / ("npm-shim.js" if modern else product + "-cli.js")
+    script.touch()
+    (root / "node.exe").touch()
+    command = str(root / name)
+    arguments = [command, "literal & text", "%PATH%", "!value!", 'a "quote"', "trailing\\"]
+    environment = {"TARGET": "test-only-token"}
+    calls = []
+    monkeypatch.setattr(launcher, "_WINDOWS", True)
+    monkeypatch.setattr(launcher.subprocess, "call", lambda *a, **kw: calls.append((a, kw)) or 5)
+    monkeypatch.setattr(launcher.os, "execvpe", lambda *_: pytest.fail("CRT exec must not be used"))
+    with pytest.raises(SystemExit) as raised:
+        launcher._exec_process(command, arguments, environment)
+    assert raised.value.code == 5
+    expected = [str(root / "node.exe"), str(script), *([product] if modern else []), *arguments[1:]]
+    assert calls == [((expected,), {"env": environment, "shell": False, "stdin": 0, "stdout": 1, "stderr": 2})]
+    assert "test-only-token" not in expected
+
+
+def test_windows_npx_resolves_node_from_child_path(tmp_path, monkeypatch):
+    npm_bin = tmp_path / "node_modules/npm/bin"
+    npm_bin.mkdir(parents=True)
+    script = npm_bin / "npx-cli.js"
+    script.touch()
+    node = tmp_path / "separate node/node.exe"
+    seen = []
+    monkeypatch.setattr(launcher.shutil, "which", lambda name, *, path: seen.append((name, path)) or str(node))
+    command = str(tmp_path / "npx.cmd")
+    assert launcher._windows_launch_args(command, [command, "--version"], {"Path": "child-only"}) == [
+        str(node), str(script), "--version",
+    ]
+    assert seen == [("node.exe", "child-only")]
+
+
+@pytest.mark.parametrize("missing", ["cli", "node"])
+def test_windows_npx_missing_runtime_has_actionable_error(tmp_path, monkeypatch, missing):
+    npm_bin = tmp_path / "node_modules/npm/bin"
+    npm_bin.mkdir(parents=True)
+    if missing == "node":
+        (npm_bin / "npx-cli.js").touch()
+    monkeypatch.setattr(launcher.shutil, "which", lambda *_a, **_kw: None)
+    command = str(tmp_path / "npx.cmd")
+    with pytest.raises(AgentKitError, match="Node.js|node.exe"):
+        launcher._windows_launch_args(command, [command], {})
+
+
+@pytest.mark.parametrize("name", ["other.cmd", "other.bat", "other.ps1"])
+def test_windows_unknown_scripts_do_not_gain_shell_execution(tmp_path, name):
+    command = str(tmp_path / name)
+    with pytest.raises(AgentKitError, match="native"):
+        launcher._windows_launch_args(command, [command, "a & b"], {})
+
+
+def test_windows_native_binary_uses_subprocess_quoting(tmp_path, monkeypatch):
+    command = str(tmp_path / "tool with spaces.EXE")
+    arguments = [command, 'literal "quotes" & %PATH% !data!']
+    calls = []
+    monkeypatch.setattr(launcher, "_WINDOWS", True)
+    monkeypatch.setattr(launcher.subprocess, "call", lambda *a, **kw: calls.append((a, kw)) or 0)
+    with pytest.raises(SystemExit) as raised:
+        launcher._exec_process(command, arguments, {})
+    assert raised.value.code == 0
+    assert calls == [((arguments,), {"env": {}, "shell": False, "stdin": 0, "stdout": 1, "stderr": 2})]
+
+
+def test_launch_reports_windows_error_code_without_secret_text(tmp_path):
+    paths, contract = prepared_contract(tmp_path)
+    def fail(*_args):
+        error = OSError("private-child-environment")
+        error.winerror = 5
+        raise error
+    with pytest.raises(AgentKitError, match=r"sample \(WinError 5\)") as raised:
+        launcher.launch(contract, environ={"SOURCE": "private-value"}, exec_process=fail)
+    assert "private" not in str(raised.value)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires native Windows and Node.js")
+@pytest.mark.parametrize("modern,exit_code", [(False, 0), (False, 5), (True, 0), (True, 5)])
+def test_native_windows_npx_launcher_preserves_stdio_argv_and_exit_code(tmp_path, modern, exit_code):
+    node = shutil.which("node.exe")
+    assert node, "Windows MCP CI requires setup-node"
+    root = tmp_path / "node runtime with spaces (тест)"
+    npm_bin = root / "node_modules/npm/bin"
+    npm_bin.mkdir(parents=True)
+    shutil.copy2(node, root / "node.exe")
+    command = root / "npx.CMD"
+    command.write_text("@echo off\nexit /b 99\n")
+    script = npm_bin / ("npm-shim.js" if modern else "npx-cli.js")
+    script.write_text(
+        "let input = ''; process.stdin.setEncoding('utf8');\n"
+        "process.stdin.on('data', chunk => { input += chunk; });\n"
+        "process.stdin.on('end', () => {\n"
+        "  if (process.env.TARGET !== 'test-only-token' || process.env.SOURCE) process.exit(98);\n"
+        "  process.stdout.write(JSON.stringify({args: process.argv.slice(2), input}));\n"
+        f"  process.stderr.write('fixture stderr'); process.exitCode = {exit_code};\n"
+        "});\n", encoding="utf-8",
+    )
+    args = ["literal & text", "%PATH%", "!data!", 'quotes " and spaces', "trailing\\", "кириллица"]
+    paths = make_paths(tmp_path)
+    write_private_vault(paths, "SOURCE=test-only-token\n")
+    # Existing v2 contracts containing npx.CMD also work without regeneration.
+    executable, launcher_args = registration_command(paths, sample_item() | {"args": args}, command)
+    assert "test-only-token" not in Path(launcher_args[2]).read_text(encoding="utf-8")
+    payload = b'{"jsonrpc":"2.0"}\n{"id":2}\r\n'
+    # Binary pipes model the MCP client without Python text-mode CRLF conversion.
+    completed = subprocess.run([executable, *launcher_args], input=payload, capture_output=True)
+    assert completed.returncode == exit_code, completed.stderr
+    assert completed.stderr == b"fixture stderr"
+    assert json.loads(completed.stdout) == {
+        "args": (["npx"] if modern else []) + args, "input": payload.decode("ascii"),
+    }
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires native Windows and Node.js")
+def test_native_windows_real_npx_cli_launches_without_network(tmp_path):
+    npx = shutil.which("npx.cmd")
+    assert npx, "Windows MCP CI requires setup-node with npm"
+    paths = make_paths(tmp_path)
+    command, args = registration_command(paths, {
+        "id": "npx-version", "args": ["--version"], "environment": {}, "required_environment": [],
+    }, Path(npx))
+    completed = subprocess.run([command, *args], capture_output=True, text=True, timeout=30)
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.strip().split(".")[0].isdigit(), completed.stdout
