@@ -441,12 +441,13 @@ def test_native_windows_npx_launcher_preserves_stdio_argv_and_exit_code(tmp_path
     # Existing v2 contracts containing npx.CMD also work without regeneration.
     executable, launcher_args = registration_command(paths, sample_item() | {"args": args}, command)
     assert "test-only-token" not in Path(launcher_args[2]).read_text(encoding="utf-8")
-    completed = subprocess.run([executable, *launcher_args], input='{"jsonrpc":"2.0"}\n',
-                               capture_output=True, text=True, encoding="utf-8")
+    payload = b'{"jsonrpc":"2.0"}\n{"id":2}\r\n'
+    # Binary pipes model the MCP client without Python text-mode CRLF conversion.
+    completed = subprocess.run([executable, *launcher_args], input=payload, capture_output=True)
     assert completed.returncode == exit_code, completed.stderr
-    assert completed.stderr == "fixture stderr"
+    assert completed.stderr == b"fixture stderr"
     assert json.loads(completed.stdout) == {
-        "args": (["npx"] if modern else []) + args, "input": '{"jsonrpc":"2.0"}\n',
+        "args": (["npx"] if modern else []) + args, "input": payload.decode("ascii"),
     }
 
 
