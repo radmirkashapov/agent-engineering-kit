@@ -353,7 +353,7 @@ def test_windows_npm_shims_use_node_without_shell(tmp_path, monkeypatch, name, m
         launcher._exec_process(command, arguments, environment)
     assert raised.value.code == 5
     expected = [str(root / "node.exe"), str(script), *([product] if modern else []), *arguments[1:]]
-    assert calls == [((expected,), {"env": environment, "shell": False})]
+    assert calls == [((expected,), {"env": environment, "shell": False, "stdin": 0, "stdout": 1, "stderr": 2})]
     assert "test-only-token" not in expected
 
 
@@ -400,7 +400,7 @@ def test_windows_native_binary_uses_subprocess_quoting(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as raised:
         launcher._exec_process(command, arguments, {})
     assert raised.value.code == 0
-    assert calls == [((arguments,), {"env": {}, "shell": False})]
+    assert calls == [((arguments,), {"env": {}, "shell": False, "stdin": 0, "stdout": 1, "stderr": 2})]
 
 
 def test_launch_reports_windows_error_code_without_secret_text(tmp_path):

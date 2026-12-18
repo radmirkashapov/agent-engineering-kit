@@ -58,7 +58,9 @@ def _exec_process(command: str, args: list[str], environment: dict[str, str]) ->
     # CRT exec не экранирует Windows argv как subprocess и не исполняет .cmd.
     # Наследуем MCP stdio без capture, чтобы не смешивать протокол и диагностику.
     arguments = _windows_launch_args(command, args, environment)
-    raise SystemExit(subprocess.call(arguments, env=environment, shell=False))
+    # Явные дескрипторы включают STARTF_USESTDHANDLES: одного env/shell=False
+    # недостаточно для наследования GUI-клиентских pipe handles на Windows.
+    raise SystemExit(subprocess.call(arguments, env=environment, shell=False, stdin=0, stdout=1, stderr=2))
 
 
 @dataclass(frozen=True)
