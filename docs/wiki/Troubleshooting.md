@@ -92,6 +92,23 @@ Gitleaks ставится Kit автоматически из готового r
 
 Проверьте effective source через agent-kit config explain, затем выполните подходящий agent-kit resync. Если менялся checkout Kit, запустите bootstrap из нужной копии и перезапустите долгоживущие клиенты. Для MCP проверьте capability contract и выбранный профиль; запрошенное разрешение не означает, что клиент его применил.
 
+## Windows: Jira MCP не запускается
+
+Если `mcp explain jira-datacenter` показывает `ACTIVE` и `executable: ...npx.CMD`, это подтверждает найденный executable и состояние установки, но не MCP handshake. Актуальный launcher Kit обходит npm/npx shim через `node.exe` и JavaScript CLI без shell. Это также применяется к Confluence. Поддерживаются существующие контракты v1/v2; секреты передаются в окружении дочернего процесса.
+
+Обновите checkout Kit и установленный package через используемый bootstrap, выполните `python bootstrap/agent_kit.py resync --no-update` и перезапустите клиент. Проверьте Node.js с npm в той же консоли:
+
+```bat
+where.exe node
+where.exe npx
+node --version
+npx.cmd --version
+```
+
+При запуске через GUI окружение клиента может отличаться от консоли. Launcher ищет `node.exe` сначала рядом с npm/npx shim, затем в `PATH` клиента. Если JavaScript CLI отсутствует рядом с shim, восстановите установку Node.js с npm. Не подменяйте сервер постоянным `cmd /c` и не помещайте токены в аргументы.
+
+При повторении ошибки сохраните название клиента, полный текст ошибки и строки stderr перед завершением, скрыв credentials. `exit code 5` сам по себе не определяет причину; `[WinError 5]` означает отдельную ошибку запуска Windows. Launcher выводит числовой код ошибки ОС без содержимого секретного окружения. Ошибка Jira API требует отдельной диагностики по ответу сервера.
+
 ## Project status показывает отсутствующий repository
 
 Сверьте manifest и локальные пути. В multi-repo проекте привяжите clone командой agent-kit project bind, затем проверьте project status и project reconcile. Не исключайте обязательный repository из анализа влияния.

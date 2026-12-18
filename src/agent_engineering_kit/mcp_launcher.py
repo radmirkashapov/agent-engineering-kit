@@ -6,6 +6,8 @@ import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import uuid
 from dataclasses import asdict, dataclass
@@ -17,6 +19,46 @@ from .io import atomic_write
 from .managed_paths import ManagedDirectory, managed_directory
 from .mcp_credentials import McpCredentialStore
 from .paths import KitPaths, resolve_paths
+
+_WINDOWS = sys.platform == "win32"
+
+
+def _windows_launch_args(command: str, args: list[str], environment: Mapping[str, str]) -> list[str]:
+    """Обойти npm/npx shims без cmd.exe и интерпретации аргументов shell."""
+    executable = Path(command)
+    name = executable.stem.lower()
+    if name in {"npm", "npx"} and executable.suffix.lower() in {"", ".cmd", ".bat", ".ps1"}:
+        root = executable.parent
+        npm_bin = root / "node_modules" / "npm" / "bin"
+        shim = npm_bin / "npm-shim.js"
+        cli = npm_bin / f"{name}-cli.js"
+        if shim.is_file():
+            script_args = [str(shim), name]
+        elif cli.is_file():
+            script_args = [str(cli)]
+        else:
+            raise AgentKitError("Windows MCP: не найден npm/npx JavaScript CLI; восстановите установку Node.js с npm")
+        node = root / "node.exe"
+        if not node.is_file():
+            search_path = next((value for key, value in environment.items() if key.upper() == "PATH"), "")
+            found = shutil.which("node.exe", path=search_path)
+            if not found:
+                raise AgentKitError("Windows MCP: node.exe не найден рядом с npm/npx или в PATH клиента")
+            node = Path(found)
+        return [str(node), *script_args, *args[1:]]
+    if executable.suffix.lower() not in {".exe", ".com"}:
+        raise AgentKitError("Windows MCP: нужен native .exe/.com или стандартный npm/npx launcher; shell scripts не запускаются")
+    return args
+
+
+def _exec_process(command: str, args: list[str], environment: dict[str, str]) -> None:
+    if not _WINDOWS:
+        os.execvpe(command, args, environment)
+        return
+    # CRT exec не экранирует Windows argv как subprocess и не исполняет .cmd.
+    # Наследуем MCP stdio без capture, чтобы не смешивать протокол и диагностику.
+    arguments = _windows_launch_args(command, args, environment)
+    raise SystemExit(subprocess.call(arguments, env=environment, shell=False))
 
 
 @dataclass(frozen=True)
@@ -170,7 +212,7 @@ def launch(
     *,
     paths: KitPaths | None = None,
     environ: Mapping[str, str] | None = None,
-    exec_process: Callable = os.execvpe,
+    exec_process: Callable | None = None,
 ) -> None:
     contract = _load_contract(contract_path)
     if contract.data_home is not None:
@@ -202,9 +244,11 @@ def launch(
         if shared_config is not None:
             child_environment["ATLASSIAN_DC_MCP_CONFIG_FILE"] = str(shared_config)
     try:
-        exec_process(contract.command, [contract.command, *contract.args], child_environment)
-    except (OSError, ValueError):
-        raise AgentKitError(f"Не удалось запустить MCP {contract.mcp_id}") from None
+        (exec_process or _exec_process)(contract.command, [contract.command, *contract.args], child_environment)
+    except (OSError, ValueError) as error:
+        code = getattr(error, "winerror", None) or getattr(error, "errno", None)
+        detail = f" ({'WinError' if getattr(error, 'winerror', None) else 'errno'} {code})" if isinstance(code, int) else ""
+        raise AgentKitError(f"Не удалось запустить MCP {contract.mcp_id}{detail}") from None
 
 
 def main(argv: list[str] | None = None) -> int:

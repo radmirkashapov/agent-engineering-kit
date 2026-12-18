@@ -860,6 +860,8 @@ agent-kit mcp oauth login gitlab
 
 Новые контракты v2 содержат canonical data home, выбранный при регистрации, и только имена credential-переменных. Поэтому GUI-клиент найдёт vault даже без `AGENT_KIT_DATA_HOME` и `XDG_DATA_HOME` в своём окружении. При переносе data home заново получите команду регистрации и обновите конфигурацию клиента. Старые контракты v1 продолжают использовать окружение клиента; для обновления выполните `resync --no-update` либо `mcp launch-command <id>`. Vault, metadata и каталог `secrets` не могут быть symlink или Windows reparse point; Kit прекращает операцию, сохраняя внешние файлы.
 
+На Windows launcher для Jira, Confluence и других MCP со стандартным npm/npx shim запускает JavaScript CLI через `node.exe`, сохраняя MCP stdio, аргументы с пробелами и код завершения. Нужен Node.js с npm: `node.exe` рядом с shim либо в `PATH` клиента и каталог `node_modules/npm/bin` рядом с shim. PowerShell и запуск от администратора для этого не требуются. После обновления Kit выполните `python bootstrap/agent_kit.py resync --no-update` и перезапустите клиент. Статус `ACTIVE` подтверждает состояние установки Kit; успешное MCP-подключение проверяется в клиенте. Подробнее — [диагностика Windows MCP](docs/wiki/Troubleshooting.md#windows-jira-mcp-не-запускается).
+
 ## Правила и роли агентов
 
 Каталог `rules/` содержит обязательные правила разработки, Git, тестирования, проверки, документации, безопасности, контекста, моделей и внешних инструментов. Конфигурация проекта может их уточнять, но не ослаблять обязательные ограничения.
