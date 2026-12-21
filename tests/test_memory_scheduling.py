@@ -187,3 +187,19 @@ def test_fingerprint_detects_repeated_edits_with_non_ascii_filenames(tmp_path):
     staged = workspace_fingerprint(project, paths)
     source.write_text('third\n', encoding='utf-8')
     assert staged and staged != workspace_fingerprint(project, paths)
+
+
+def test_fingerprint_changes_when_an_indexer_becomes_available(tmp_path, monkeypatch):
+    from agent_engineering_kit.fingerprints import workspace_fingerprint
+    from agent_engineering_kit.project_memory import ProjectMemoryManager
+    project, paths = make_project(tmp_path)
+    selected = {}
+    monkeypatch.setattr(ProjectMemoryManager, '_resolve_executables', lambda *_: dict(selected))
+    skipped = workspace_fingerprint(project, paths)
+    executable = tmp_path / 'external-indexer.exe'
+    executable.write_bytes(b'indexer-v1')
+    selected['codebase-memory'] = executable
+    available = workspace_fingerprint(project, paths)
+    assert skipped and available and skipped != available
+    executable.write_bytes(b'indexer-v2-updated')
+    assert workspace_fingerprint(project, paths) != available

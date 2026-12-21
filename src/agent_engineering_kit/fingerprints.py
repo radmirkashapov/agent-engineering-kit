@@ -41,6 +41,7 @@ def add_path(digest, path: Path, *, metadata=False, follow=False, seen=None):
 
 
 def project_controls(project, paths):
+    from .project_memory import ProjectMemoryManager
     digest = hashlib.sha256()
     digest.update(json.dumps(getattr(project, "manifest", {}), sort_keys=True).encode())
     for path in (paths.repository / "kit-settings.env", paths.repository / "mcp/registry.yaml",
@@ -50,7 +51,12 @@ def project_controls(project, paths):
         add_path(digest, path)
     for name in ("codebase-memory", "serena"):
         add_path(digest, paths.state / "components/mcp" / (name + ".json"))
-        add_path(digest, paths.installations / "mcp" / name / "bin", follow=True)
+    # Тот же resolver, что при индексации: учитывает появление executable
+    # в PATH и внешние пути, даже если прежний результат был SKIPPED.
+    executables = ProjectMemoryManager(paths.repository, paths)._resolve_executables(project)
+    for name, executable in sorted(executables.items()):
+        digest.update(name.encode())
+        add_path(digest, executable, metadata=True, follow=True)
     return digest.hexdigest()
 
 
