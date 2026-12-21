@@ -369,3 +369,43 @@ def test_modified_claude_account_after_publication_is_preserved(environment):
     assert restored["oauthAccount"] == current["oauthAccount"]
     assert restored["projects"] == current["projects"]
     assert restored["mcpServers"] == {}
+    if os.name == "posix":
+        assert target.stat().st_mode & 0o077 == 0
+
+
+def test_repeated_publication_does_not_rollback_new_login_or_user_settings(environment):
+    paths, home = environment
+    target = home / "config.json"
+    home.mkdir()
+    target.write_text('{"oauthAccount":"old-session","theme":"personal"}')
+    @publish_clients
+    def publish(repository, paths, revision):
+        current = json.loads(target.read_text())
+        write_if_changed(target, json.dumps({**current, "kitRevision": revision}))
+    publish(REPOSITORY, paths, 1)
+    target.write_text('{"oauthAccount":"new-session","theme":"new-user-theme","kitRevision":1,"personal":true}')
+    publish(REPOSITORY, paths, 2)
+    publish(REPOSITORY, paths, 3)
+    set_enabled(paths, False)
+    report = restore_clients(REPOSITORY, paths, home=home)
+    assert report.conflicts == []
+    assert json.loads(target.read_text()) == {"oauthAccount": "new-session", "theme": "new-user-theme", "personal": True}
+    if os.name == "posix":
+        assert target.stat().st_mode & 0o077 == 0
+
+
+def test_reasserting_same_kit_value_preserves_intermediate_user_choice(environment):
+    paths, home = environment
+    target = home / "config.json"
+    home.mkdir()
+    target.write_text('{"theme":"original"}')
+    @publish_clients
+    def publish(repository, paths):
+        write_if_changed(target, '{"theme":"kit"}')
+    publish(REPOSITORY, paths)
+    target.write_text('{"theme":"new-user-choice"}')
+    publish(REPOSITORY, paths)
+    set_enabled(paths, False)
+    report = restore_clients(REPOSITORY, paths, home=home)
+    assert report.conflicts == []
+    assert json.loads(target.read_text()) == {"theme": "new-user-choice"}

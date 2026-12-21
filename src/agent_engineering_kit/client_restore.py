@@ -279,10 +279,46 @@ class ClientJournal:
                     parents.append(str(parent))
                 parent = parent.parent
         else:
-            if entries[name]["after"] == after:
-                return
+            previous = entries[name]["after"]
+            if previous["kind"] != "pending":
+                current = _snapshot(path)
+                if not _same(current, previous):
+                    self._rebase(path, entries[name], current)
             entries[name]["after"] = after
         self.save()  # Baseline должен пережить сбой между записью и её завершением.
+
+    def _rebase(self, path: Path, entry: dict, current: dict):
+        """Не приписывать Kit пользовательские изменения между публикациями."""
+        original, previous = entry["before"], entry["after"]
+        if current["kind"] in {"absent", "link"}:
+            entry["before"] = current
+            return
+        if current["kind"] == previous["kind"] == "file" and original["kind"] in {"file", "absent"}:
+            before = _data(original) if original["kind"] == "file" else b""
+            conflicts = []
+            value = None
+            if path.suffix.lower() in {".json", ".jsonc"}:
+                try:
+                    merged = _revert_json(_json(before) if before else _MISSING, _json(_data(previous)),
+                                          _json(_data(current)), conflicts)
+                    value = b"" if merged is _MISSING else (json.dumps(merged, ensure_ascii=False, indent=2) + "\n").encode()
+                except (ValueError, UnicodeError):
+                    pass
+            else:
+                value = _revert_text(before, _data(previous), _data(current))
+            if value is not None:
+                if not value and original["kind"] == "absent":
+                    entry["before"] = {"kind": "absent"}
+                else:
+                    entry["before"] = {"kind": "file", "data": base64.b64encode(value).decode("ascii"),
+                                       "sha256": hashlib.sha256(value).hexdigest(), "mode": current["mode"]}
+                if any(location.split("/")[-2] in {"mcpServers", "mcp", "servers", "provider", "providers"}
+                       for location in conflicts if len(location.split("/")) > 2):
+                    entry["user_conflicts"] = True
+                return
+        key = "skill_recovery" if current["kind"] == "directory" else "prepublication_recovery"
+        self.document.setdefault(key, {})[str(path)] = current
+        entry["archived"] = key
 
     def _legacy_state(self):
         # Метаданные старой установки — свидетельство, что снимка «до Kit» уже нет.
@@ -406,11 +442,17 @@ def restore_clients(repository: Path, paths: KitPaths, *, home: Path | None = No
                     else:
                         atomic_write(path, content.decode("utf-8"))
                         if os.name == "posix":
-                            path.chmod(current["mode"] if current["mode"] != after.get("mode") else before.get("mode", current["mode"]))
+                            # В объединённом файле могут остаться новые credentials
+                            # клиента; не ослабляем его текущие права до старого baseline.
+                            path.chmod(current["mode"])
                 else:
                     report.conflicts.append(name)
                     continue
                 report.restored.append(name)
+                if entry.get("archived"):
+                    report.warnings.append("Пользовательские изменения перед повторной публикацией сохранены в " + entry["archived"] + " приватного журнала: " + name)
+                if entry.get("user_conflicts"):
+                    report.conflicts.append(name)
                 if name not in report.conflicts:
                     del entries[name]
             except (OSError, ValueError, UnicodeError):

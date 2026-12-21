@@ -837,7 +837,6 @@ def run(argv: list[str] | None = None) -> int:
                 sync_client_models(repository, paths)
                 expose_native_skills(repository, paths, project=project)
                 expose_native_instructions(repository, paths)
-                from .policy import effective_policy
                 profile = effective_policy(repository, paths, project).values.get("mcp.access_profile", "readonly")
                 register_native_mcp(repository, paths, project=project, access_profile=profile)
             else:
