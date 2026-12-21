@@ -156,6 +156,13 @@ def _resync(
         messages = "; ".join(item.message for item in repository_validation.diagnostics if item.severity == "ERROR")
         raise AgentKitError(f"Resync остановлен repository validation: {messages}")
     env_imports = sync_repository_env(repository, paths, project=project)
+    if not agent_kit_enabled:
+        from .client_restore import restore_clients
+        restored = restore_clients(repository, paths)
+        return ResyncReport(current_revision, [], [], [], [], bool(restored.restored), [],
+                            warnings=["Agent Kit отключён: настройки клиентов не публикуются; для подключения выполните agent-kit enable",
+                                      *restored.warnings, *("Проверьте пользовательские изменения: " + path for path in restored.conflicts)],
+                            env_imports=env_imports)
     security_manager = SecurityToolManager(repository, paths, project_id=project.identifier if project else None)
     warnings: list[str] = []
     if install_security:

@@ -125,3 +125,5 @@ jobs:
         run: python -m pytest -q tests/test_mcp_launcher.py -k windows
       - name: Проверить повторную синхронизацию без перезапуска MCP
         run: python -m pytest -q tests/test_resync_lifecycle.py
+      - name: Проверить отключение и восстановление клиентов
+        run: python -m pytest -q tests/test_client_restore.py

@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .access import resolve_access
+from .client_restore import publish_clients, track_exposure
 from .instructions import (
     DISABLED_INSTRUCTIONS, build_instruction_policy, instruction_directory, render_instructions,
 )
@@ -801,6 +802,7 @@ def _sync_clients(
     return generated
 
 
+@publish_clients
 def sync_clients(repository, paths, *, project=None, project_id=None, capability_policy=None):
     from .project_skills import _repository_lock
     identifier = project.identifier if project else project_id
@@ -821,6 +823,21 @@ def client_instructions(repository, paths, *, project=None, section='all') -> st
 
 
 def _managed_link(target: Path, source: Path, paths: KitPaths) -> None:
+    if target.is_symlink() and target.resolve() == source.resolve():
+        return
+    marker = json.dumps({"source": str(source)}, ensure_ascii=False) + "\n"
+    if (target.is_dir() and (target / ".agent-kit-managed.json").is_file()
+            and _skill_copy_matches(source, target, marker=marker)):
+        return
+    if target.exists() and not target.is_symlink():
+        managed_copy = target.is_dir() and (target / ".agent-kit-managed.json").is_file()
+        if not managed_copy and not _is_within(target.resolve(), paths.installations):
+            raise AgentKitError(f"Client exposure collision: {target}")
+    with track_exposure(target):
+        _replace_managed_link(target, source, paths)
+
+
+def _replace_managed_link(target: Path, source: Path, paths: KitPaths) -> None:
     """Создать только управляемую ссылку, не затирая пользовательский файл."""
     if target.is_symlink():
         if target.resolve() == source.resolve():
@@ -872,6 +889,7 @@ def _sync_opencode_skill_paths(paths: KitPaths, home: Path, shared: Path) -> Pat
     return config_path
 
 
+@publish_clients
 def expose_native_skills(
     repository: Path, paths: KitPaths, *, roots: tuple[Path, ...] | None = None,
     project: LogicalProject | None = None, project_id: str | None = None, home: Path | None = None,
@@ -945,6 +963,7 @@ def expose_native_skills(
     return exposed
 
 
+@publish_clients
 def expose_native_instructions(
     repository: Path,
     paths: KitPaths,
@@ -1033,6 +1052,7 @@ def expose_native_instructions(
     return generated
 
 
+@publish_clients
 def register_native_mcp(
     repository: Path,
     paths: KitPaths,
