@@ -23,7 +23,7 @@ from .errors import AgentKitError
 from .definitions import is_english_text, validate_skill_directory
 from .external_skills import ExternalSkillManager
 from .harness import load_harness_clients
-from .io import atomic_write, load_json, load_yaml, markdown_frontmatter
+from .io import write_if_changed, load_json, load_yaml, markdown_frontmatter
 from .paths import KitPaths, ensure_runtime
 from .overrides import apply_local_overrides
 from .process import run_command
@@ -100,7 +100,7 @@ def _load_opencode_config(path: Path) -> dict:
 
 def _write_mcp_config(path: Path, content: str) -> None:
     try:
-        atomic_write(path, content)
+        write_if_changed(path, content)
     except (OSError, UnicodeError) as error:
         raise AgentKitError(f"Не удалось записать MCP config: {path}") from error
 
@@ -185,7 +185,7 @@ def _managed_mcp_command(paths: KitPaths, item: dict, manager) -> tuple[str, lis
     return str(binary), list(item.get("args", []))
 
 
-def _sync_cline_mcp(
+def _sync_json_mcp(
     paths: KitPaths,
     desired: dict[str, dict],
     manager,
@@ -193,15 +193,20 @@ def _sync_cline_mcp(
     *,
     home: Path | None = None,
     environment: dict[str, str] | None = None,
+    client: str = "cline",
 ) -> tuple[str, bool, str]:
-    """Merge only the `agent-kit-*` namespace into Cline's global MCP document."""
+    """Слить managed namespace без запуска MCP для проверки соединения."""
     from .mcp_endpoint import resolved_endpoint
 
-    config_path = _cline_mcp_config_path(home or Path.home(), environment)
-    document = _load_json_object(config_path, label="Cline MCP config", default={"mcpServers": {}})
+    user_home = home or Path.home()
+    env = os.environ if environment is None else environment
+    config_path = (_cline_mcp_config_path(user_home, environment) if client == "cline" else
+                   Path(env["CLAUDE_CONFIG_DIR"]).expanduser() / ".claude.json" if env.get("CLAUDE_CONFIG_DIR") else
+                   user_home / ".claude.json")
+    document = _load_json_object(config_path, label=f"{client} MCP config", default={"mcpServers": {}})
     servers = document.setdefault("mcpServers", {})
     if not isinstance(servers, dict):
-        raise AgentKitError(f"Cline mcpServers должен быть object: {config_path}")
+        raise AgentKitError(f"{client} mcpServers должен быть object: {config_path}")
     previous = json.dumps(servers, ensure_ascii=False, sort_keys=True)
     expected_names = {str(item.get("registration_name", f"agent-kit-{identifier}")) for identifier, item in desired.items()}
     for name in list(servers):
@@ -210,20 +215,31 @@ def _sync_cline_mcp(
     for identifier, item in desired.items():
         name = str(item.get("registration_name", f"agent-kit-{identifier}"))
         if item["installation"]["type"] == "remote":
-            entry = {"type": "streamableHttp", "url": resolved_endpoint(item, endpoint_values)}
+            entry = {"type": "streamableHttp" if client == "cline" else "http", "url": resolved_endpoint(item, endpoint_values)}
         else:
             command = _managed_mcp_command(paths, item, manager)
             if command is None:
                 continue
             binary, args = command
             entry = {"command": binary, "args": args}
-        # Cline's own UI owns approvals; Kit never auto-approves MCP tool calls.
-        entry.update({"disabled": False, "autoApprove": []})
+            if client == "claude-code":
+                entry["type"] = "stdio"
+        if client == "cline":
+            # Cline's own UI owns approvals; Kit never auto-approves MCP tool calls.
+            entry.update({"disabled": False, "autoApprove": []})
         servers[name] = entry
     changed = previous != json.dumps(servers, ensure_ascii=False, sort_keys=True) or not config_path.is_file()
     if changed:
         _write_mcp_config(config_path, json.dumps(document, ensure_ascii=False, indent=2) + "\n")
     return "SYNCED", changed, str(config_path)
+
+
+def _sync_cline_mcp(paths, desired, manager, endpoint_values, *, home=None, environment=None):
+    return _sync_json_mcp(paths, desired, manager, endpoint_values, home=home, environment=environment)
+
+
+def _sync_claude_code_mcp(paths, desired, manager, endpoint_values, *, home=None, environment=None):
+    return _sync_json_mcp(paths, desired, manager, endpoint_values, home=home, environment=environment, client="claude-code")
 
 
 _CODEX_MCP_START = "# agent-engineering-kit:mcp:start"
@@ -350,8 +366,8 @@ def _sync_opencode_instructions(
         owned.discard(managed_path)
     changed = updated != configured or not config_path.is_file()
     if changed:
-        atomic_write(config_path, json.dumps({**document, "instructions": updated}, ensure_ascii=False, indent=2) + "\n")
-    atomic_write(state_path, json.dumps({"version": 1, "paths": sorted(owned)}, ensure_ascii=False, indent=2) + "\n")
+        write_if_changed(config_path, json.dumps({**document, "instructions": updated}, ensure_ascii=False, indent=2) + "\n")
+    write_if_changed(state_path, json.dumps({"version": 1, "paths": sorted(owned)}, ensure_ascii=False, indent=2) + "\n")
     return config_path
 
 
@@ -377,15 +393,17 @@ def _sync_cline_rule(
         content = (
             f"{_CLINE_RULE_START}\n"
             "# Agent Engineering Kit\n\n"
-            "До анализа задачи, ответа, tool call или изменения файла обязательно выполни `agent-kit resync` без `--no-update` "
-            "и продолжай только после успешного завершения. При ошибке preflight не обходи её и не используй `--no-update`, "
+            "В начале нового верхнеуровневого сеанса один раз выполни `agent-kit resync` без `--no-update`, "
+            "если он ещё не завершился успешно в этом сеансе. После успеха, включая предупреждения, продолжай задачу. "
+            "Не повторяй resync после tool call, перечитывания инструкций или перезагрузки клиента. "
+            "При ошибке останови автоматические повторы и не используй `--no-update`, "
             "если пользователь не попросил этого явно; не копируй global rules в project.\n"
             "Если Cline создаёт commit, выполняй только `agent-kit git commit --client cline -m \"<message>\"`; "
             "не вызывай прямой `git commit`.\n\n"
             f"{instructions}\n"
             f"{_CLINE_RULE_END}\n"
         )
-        atomic_write(target, content)
+        write_if_changed(target, content)
     elif managed:
         target.unlink()
     return target
@@ -660,6 +678,46 @@ def _render_effective_skill_index(sources: dict[str, EffectiveSkillSource]) -> s
     return "\n".join(rows) + "\n"
 
 
+def _skill_copy_matches(source: Path, target: Path, *, portable: bool = False, marker: str | None = None) -> bool:
+    """Сравнить всю копию skill, включая scripts/references, не изменяя mtime."""
+    if not target.is_dir() or target.is_symlink():
+        return False
+    from .local_runtime import portable_content
+    expected: set[Path] = set()
+    for directory, directories, files in os.walk(source, followlinks=True):
+        relative = Path(directory).relative_to(source)
+        for name in directories:
+            item = relative / name
+            expected.add(item)
+            if not (target / item).is_dir() or (target / item).is_symlink():
+                return False
+        for name in files:
+            item = relative / name
+            if marker is not None and item == Path(".agent-kit-managed.json"):
+                continue
+            expected.add(item)
+            destination = target / item
+            original = source / item
+            if not destination.is_file() or destination.is_symlink():
+                return False
+            content = original.read_bytes()
+            if portable and item == Path("SKILL.md"):
+                content = portable_content(content.decode("utf-8")).encode("utf-8")
+            if destination.read_bytes() != content:
+                return False
+            if os.name == "posix" and (original.stat().st_mode & 0o111) != (destination.stat().st_mode & 0o111):
+                return False
+    actual = {path.relative_to(target) for path in target.rglob("*")}
+    if marker is not None:
+        actual.discard(Path(".agent-kit-managed.json"))
+        try:
+            if (target / ".agent-kit-managed.json").read_text(encoding="utf-8") != marker:
+                return False
+        except FileNotFoundError:
+            return False
+    return actual == expected
+
+
 def _sync_clients(
     repository: Path,
     paths: KitPaths,
@@ -689,6 +747,8 @@ def _sync_clients(
         if enforce_models:
             _managed_link(target, source.path, paths)
         else:
+            if _skill_copy_matches(source.path, target, portable=True):
+                continue
             # Копия сохраняет references/scripts; переносимые исходники не меняются.
             if target.is_symlink():
                 target.unlink()
@@ -696,24 +756,24 @@ def _sync_clients(
                 shutil.rmtree(target)
             shutil.copytree(source.path, target)
             document = target / 'SKILL.md'
-            atomic_write(document, portable_content(document.read_text(encoding='utf-8')))
-    atomic_write(
+            write_if_changed(document, portable_content(document.read_text(encoding='utf-8')))
+    write_if_changed(
         shared.parent / "skills-provenance.json",
         json.dumps({"version": 1, "skills": {identifier: source.as_dict()
                    for identifier, source in sorted(skill_sources.items())}}, ensure_ascii=False, indent=2) + "\n",
     )
     effective_index = shared.parent / "effective-skills.md"
-    atomic_write(effective_index, _render_effective_skill_index(skill_sources))
+    write_if_changed(effective_index, _render_effective_skill_index(skill_sources))
 
     policy = build_instruction_policy(repository, paths, project=project, project_id=project_id,
                                       capability_policy=capability_policy)
     effective_policy = shared.parent / "effective-policy.json"
-    atomic_write(
+    write_if_changed(
         effective_policy,
         json.dumps(policy, ensure_ascii=False, indent=2) + "\n",
     )
     instructions_path = shared.parent / 'effective-instructions.md'
-    atomic_write(instructions_path, render_instructions(
+    write_if_changed(instructions_path, render_instructions(
         repository, paths, policy, project_id=project_id,
         skill_index=_render_effective_skill_index(skill_sources),
     ))
@@ -732,11 +792,11 @@ def _sync_clients(
             f"effective_skills: {json.dumps(str(effective_index), ensure_ascii=False)}\n"
             f"mcp_registry: {repository / 'mcp' / 'registry.yaml'}\n"
         )
-        atomic_write(target, content)
+        write_if_changed(target, content)
         # Путь совместимости для прежнего `agent-kit sync`; каноническое состояние остаётся в installations/.
         compatibility = (paths.runtime / 'clients' / 'projects' / project_id / client / 'adapter.yaml'
                          if project_id else paths.runtime / "clients" / client / "adapter.yaml")
-        atomic_write(compatibility, content)
+        write_if_changed(compatibility, content)
         generated.append(target)
     return generated
 
@@ -773,6 +833,9 @@ def _managed_link(target: Path, source: Path, paths: KitPaths) -> None:
             raise AgentKitError(f"Client exposure collision с пользовательским symlink: {target}")
     elif target.exists():
         managed_copy = target.is_dir() and (target / ".agent-kit-managed.json").is_file()
+        marker = json.dumps({"source": str(source)}, ensure_ascii=False) + "\n"
+        if managed_copy and _skill_copy_matches(source, target, marker=marker):
+            return
         try:
             target.resolve().relative_to(paths.installations.resolve())
         except ValueError as error:
@@ -787,7 +850,7 @@ def _managed_link(target: Path, source: Path, paths: KitPaths) -> None:
         target.symlink_to(source, target_is_directory=True)
     except OSError:
         shutil.copytree(source, target)
-        atomic_write(target / ".agent-kit-managed.json", json.dumps({"source": str(source)}, ensure_ascii=False) + "\n")
+        write_if_changed(target / ".agent-kit-managed.json", json.dumps({"source": str(source)}, ensure_ascii=False) + "\n")
 
 
 def _sync_opencode_skill_paths(paths: KitPaths, home: Path, shared: Path) -> Path:
@@ -805,7 +868,7 @@ def _sync_opencode_skill_paths(paths: KitPaths, home: Path, shared: Path) -> Pat
     else:
         raise AgentKitError(f"Некорректный OpenCode skills: {config_path}")
     if updated != configured:
-        atomic_write(config_path, json.dumps({**document, "skills": updated}, ensure_ascii=False, indent=2) + "\n")
+        write_if_changed(config_path, json.dumps({**document, "skills": updated}, ensure_ascii=False, indent=2) + "\n")
     return config_path
 
 
@@ -829,7 +892,7 @@ def expose_native_skills(
                     proxy = scoped.parent / 'proxies' / skill.name
                     metadata = markdown_frontmatter(skill / 'SKILL.md')
                     description = json.dumps(f"Only for logical project {project.identifier}. " + metadata.get('description', skill.name), ensure_ascii=False)
-                    atomic_write(proxy / 'SKILL.md',
+                    write_if_changed(proxy / 'SKILL.md',
                         f'---\nname: {project.identifier}-{skill.name}\ndescription: {description}\n---\n'
                         f'Load instructions by running `agent-kit skills read {skill.name} --project-id {project.identifier}` '
                         'from the current working directory. If the command rejects the scope, do not apply this skill. '
@@ -843,7 +906,7 @@ def expose_native_skills(
                 target = Path(stale)
                 if stale not in project_exposures and target.is_symlink() and _is_within(target.resolve(), scoped.parent):
                     target.unlink()
-        atomic_write(exposure_state, json.dumps({'paths': project_exposures}))
+        write_if_changed(exposure_state, json.dumps({'paths': project_exposures}))
     shared = paths.installations / "clients" / "shared" / "skills"
     user_home = home or Path.home()
     discovery_roots = roots or (
@@ -876,7 +939,7 @@ def expose_native_skills(
             stale.unlink()
         elif managed_copy:
             shutil.rmtree(stale)
-    atomic_write(state_path, json.dumps({"version": 1, "paths": sorted(desired_paths)}, ensure_ascii=False, indent=2) + "\n")
+    write_if_changed(state_path, json.dumps({"version": 1, "paths": sorted(desired_paths)}, ensure_ascii=False, indent=2) + "\n")
     if roots is None or home is not None:
         exposed.append(_sync_opencode_skill_paths(paths, user_home, shared))
     return exposed
@@ -919,7 +982,7 @@ def expose_native_instructions(
         instructions = instructions.replace(start, '<!-- agent-engineering-kit&#58;start -->')
         instructions = instructions.replace(end, '<!-- agent-engineering-kit&#58;end -->')
     instructions_path = instruction_directory(paths) / 'effective-instructions.md'
-    atomic_write(instructions_path, instructions)
+    write_if_changed(instructions_path, instructions)
     def block(client: str) -> str:
         if agent_kit_enabled:
             # OpenCode imports the complete file through its native config;
@@ -931,8 +994,10 @@ def expose_native_instructions(
             return (
                 f"{start}\n"
                 f"Используй canonical instructions: {repository / 'AI.md'}; полный effective-снимок приведён ниже.\n"
-                "До анализа задачи, ответа, tool call или изменения файла обязательно выполни `agent-kit resync` без `--no-update` "
-                "и продолжай только после успешного завершения. При ошибке preflight не обходи её и не используй `--no-update`, "
+                "В начале нового верхнеуровневого сеанса один раз выполни `agent-kit resync` без `--no-update`, "
+                "если он ещё не завершился успешно в этом сеансе. После успеха, включая предупреждения, продолжай задачу. "
+                "Не повторяй resync после tool call, перечитывания инструкций или перезагрузки клиента. "
+                "При ошибке останови автоматические повторы и не используй `--no-update`, "
                 "если пользователь не попросил этого явно; не копируй global rules в project.\n"
                 f"Если {client} создаёт commit, выполняй только `agent-kit git commit --client {client} -m \"<message>\"`; "
                 "не вызывай прямой `git commit`.\n\n"
@@ -960,10 +1025,10 @@ def expose_native_instructions(
         if start in existing and end in existing:
             prefix, remainder = existing.split(start, 1)
             _, suffix = remainder.split(end, 1)
-            content = prefix.rstrip() + "\n\n" + block(client) + suffix
+            content = prefix.rstrip() + ("\n\n" if prefix.strip() else "") + block(client) + suffix
         else:
             content = existing.rstrip() + ("\n\n" if existing.strip() else "") + block(client) + "\n"
-        atomic_write(target, content)
+        write_if_changed(target, content)
         generated.append(target)
     return generated
 
@@ -1059,6 +1124,7 @@ def register_native_mcp(
         ("opencode", _sync_opencode_mcp),
         ("codex", _sync_codex_mcp),
         ("cline", _sync_cline_mcp),
+        ("claude-code", _sync_claude_code_mcp),
     ):
         try:
             status, changed, path = sync_config(paths, config_desired, manager, endpoint_values, home=config_home)
@@ -1079,112 +1145,18 @@ def register_native_mcp(
             previous_by_client.setdefault(row["client"], set()).add(row["mcp"])
 
     rows: list[dict] = []
-    # Codex and Cline have stable user-level config files. They are merged below
-    # without relying on an installed CLI; Claude Code remains CLI-managed.
-    clients = (("claude-code", shutil.which("claude")),)
-    for client, executable in clients:
-        previous_ids = previous_by_client.get(client, set())
-        if not executable:
-            preserved_ids = sorted(previous_ids)
-            rows.extend(
-                {"client": client, "mcp": identifier, "status": "NOT_SUPPORTED", "reason": "CLI не найден; синхронизация managed registration отложена"}
-                for identifier in preserved_ids
-            )
-            if not preserved_ids:
-                rows.append({"client": client, "status": "NOT_SUPPORTED", "reason": "CLI не найден"})
-            continue
-        managed_ids = set(available) | previous_ids
-        for identifier in sorted(managed_ids - set(desired)):
+    for client in config_results:
+        for identifier in sorted((set(available) | previous_by_client.get(client, set())) - set(desired)):
             item = available.get(identifier)
-            name = str((item or {}).get("registration_name", f"agent-kit-{identifier}"))
-            probe = runner(
-                [executable, "mcp", "get", name, "--json"] if client == "codex" else [executable, "mcp", "get", name],
-                cwd=paths.state,
-            )
-            status = "DOCKER_ROUTED" if identifier in docker_routes else ("DISABLED" if not item or not item["enabled"] else "inactive")
-            reason = "runtime:docker-toolkit" if identifier in docker_routes else (item["access_reason"] if item else "removed:catalog")
-            if not probe.ok:
-                rows.append({"client": client, "mcp": identifier, "status": status, "changed": False, "desired_verified": True, "reason": reason})
-                continue
-            remove = [executable, "mcp", "remove", name]
-            if client == "claude-code":
-                remove.extend(["--scope", "user"])
-            removed = runner(remove, cwd=paths.state)
-            if not removed.ok:
-                rows.append({"client": client, "mcp": identifier, "status": "ERROR", "changed": False, "desired_verified": False, "reason": "не удалось удалить запрещённую managed registration"})
-                continue
-            rows.append({"client": client, "mcp": identifier, "status": status, "changed": True, "desired_verified": True, "reason": reason})
-        for identifier, item in desired.items():
-            name = str(item.get("registration_name", f"agent-kit-{identifier}"))
-            if identifier in registration_problems:
-                rows.append({'client': client, 'mcp': identifier, 'status': 'ERROR',
-                             'reason': registration_problems[identifier], 'desired_verified': False})
-                continue
-            # Некоторые клиенты запускают stdio-сервер во время проверки. Изолируем
-            # его временные файлы от логического проекта и репозитория Kit.
-            probe = runner(
-                [executable, "mcp", "get", name, "--json"] if client == "codex" else [executable, "mcp", "get", name],
-                cwd=paths.state,
-            )
-            installation = item["installation"]
-            binary = manager.executable(item) if installation["type"] != "remote" else None
-            registration_binary, expected_args = (
-                registration_command(paths, item, binary)
-                if binary and (item.get("environment") or item.get("required_environment"))
-                else (str(binary), list(item.get("args", [])))
-            )
-            missing_environment = sorted(
-                name for name in item.get("required_environment", [])
-                if credential_status.get(name) != "SET" and not os.environ.get(name)
-            ) if installation["type"] != "remote" else []
-            ready_status = (
-                "AUTH_REQUIRED" if installation.get("authentication") == "oauth"
-                else "CONFIG_REQUIRED" if missing_environment else "ACTIVE"
-            )
-            readiness = {"missing_environment": missing_environment} if missing_environment else {}
-            matches = False
-            if probe.ok and client == "codex":
-                try:
-                    transport = json.loads(probe.stdout).get("transport", {})
-                    matches = (
-                        transport.get("url") == resolved_endpoint(item, endpoint_values)
-                        if installation["type"] == "remote"
-                        else transport.get("command") == registration_binary and transport.get("args", []) == expected_args
-                    )
-                except json.JSONDecodeError:
-                    matches = False
-            elif probe.ok:
-                expected_values = [resolved_endpoint(item, endpoint_values)] if installation["type"] == "remote" else [registration_binary, *expected_args]
-                matches = all(value in probe.stdout for value in expected_values)
-            if matches:
-                rows.append({"client": client, "mcp": identifier, "status": ready_status, "changed": False, "desired_verified": True, **readiness})
-                continue
-            if probe.ok:
-                remove = [executable, "mcp", "remove", name]
-                if client == "claude-code":
-                    remove.extend(["--scope", "user"])
-                removed = runner(remove, cwd=paths.state)
-                if not removed.ok:
-                    rows.append({"client": client, "mcp": identifier, "status": "ERROR", "changed": False, "reason": "не удалось заменить drifted managed registration"})
-                    continue
-            if installation["type"] == "remote":
-                command = (
-                    [executable, "mcp", "add", name, "--url", resolved_endpoint(item, endpoint_values)]
-                    if client == "codex"
-                    else [executable, "mcp", "add", "--transport", "http", "--scope", "user", name, resolved_endpoint(item, endpoint_values)]
-                )
-            else:
-                if not binary:
-                    rows.append({"client": client, "mcp": identifier, "status": "ERROR", "reason": "executable не найден"})
-                    continue
-                command = [executable, "mcp", "add"]
-                if client == "claude-code":
-                    command.extend(["--scope", "user", name, "--", registration_binary, *expected_args])
-                else:
-                    command.extend([name, "--", registration_binary, *expected_args])
-            added = runner(command, cwd=paths.state)
-            status = ready_status if added.ok else "ERROR"
-            rows.append({"client": client, "mcp": identifier, "status": status, "changed": added.ok, "desired_verified": added.ok, **readiness, "reason": "OAuth может потребовать интерактивного подтверждения при первом использовании" if status == "AUTH_REQUIRED" else ("" if added.ok else "не удалось зарегистрировать managed MCP")})
+            status, changed, path, reason = config_results[client]
+            rows.append({
+                "client": client, "mcp": identifier,
+                "status": ("ERROR" if status != "SYNCED" else "DOCKER_ROUTED" if identifier in docker_routes else
+                           "DISABLED" if not item or not item["enabled"] else "inactive"),
+                "changed": changed, "desired_verified": status == "SYNCED", "path": path,
+                "reason": reason or ("runtime:docker-toolkit" if identifier in docker_routes else
+                                     item["access_reason"] if item else "removed:catalog"),
+            })
     for client in ("claude-desktop",):
         for identifier, item in desired.items():
             rows.append({
@@ -1194,7 +1166,7 @@ def register_native_mcp(
                 "status": "CONFIG_REQUIRED",
                 "contract": f"clients/{client}/README.md",
             })
-    for client in ("codex", "cline", "opencode"):
+    for client in ("codex", "cline", "opencode", "claude-code"):
         status, changed, path, reason = config_results[client]
         for identifier, item in desired.items():
             if identifier in registration_problems:
@@ -1208,6 +1180,7 @@ def register_native_mcp(
                 "status": status,
                 "changed": changed,
                 "path": path,
+                "desired_verified": status == "SYNCED",
             }
             if reason:
                 row["reason"] = reason
@@ -1225,5 +1198,5 @@ def register_native_mcp(
                         else "CONFIG_REQUIRED" if missing_environment else "ACTIVE"
                     )
             rows.append(row)
-    atomic_write(target, json.dumps({"version": 1, "registrations": rows}, ensure_ascii=False, indent=2) + "\n")
+    write_if_changed(target, json.dumps({"version": 1, "registrations": rows}, ensure_ascii=False, indent=2) + "\n")
     return target

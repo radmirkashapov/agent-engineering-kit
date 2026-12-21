@@ -44,6 +44,20 @@ def declare_compatible_provider(repository: Path) -> None:
     write_yaml(repository / "models/corporate.yaml", document)
 
 
+def test_unchanged_cline_models_preserve_timestamps_and_files(tmp_path, real_repository):
+    repository = make_model_repository(tmp_path, real_repository, [])
+    declare_compatible_provider(repository)
+    paths = make_paths(tmp_path, repository)
+    home = tmp_path / "home"
+    first = sync_client_models(repository, paths, home=home, clients=("cline",))
+    assert first["cline"]["changed"]
+    files = [home / ".cline/data/settings" / name for name in ("providers.json", "models.json")]
+    before = [(path.read_bytes(), path.stat().st_mtime_ns, path.stat().st_ino) for path in files]
+    second = sync_client_models(repository, paths, home=home, clients=("cline",))
+    assert not second["cline"]["changed"]
+    assert [(path.read_bytes(), path.stat().st_mtime_ns, path.stat().st_ino) for path in files] == before
+
+
 def test_sync_creates_codex_provider_without_secret_value(tmp_path: Path, real_repository: Path) -> None:
     repository = make_model_repository(tmp_path, real_repository, [])
     declare_compatible_provider(repository)

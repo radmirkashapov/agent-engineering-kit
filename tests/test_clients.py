@@ -439,10 +439,11 @@ def test_core_mcp_registration_is_namespaced_and_context7_key_safe(tmp_path: Pat
 
     state_path = register_native_mcp(repository, paths, runner=runner)
     additions = [args for args in calls if "add" in args]
-    assert len(additions) == 1
-    assert all(any(value.startswith("agent-kit-") for value in args) for args in additions)
-    assert sum("agent-kit-context7" in args for args in additions) == 1
-    assert all("CONTEXT7_API_KEY" not in " ".join(args) for args in additions)
+    assert additions == []
+    assert not any("mcp" in args for args in calls)
+    claude_config = (data / "test-home/.claude.json").read_text(encoding="utf-8")
+    assert "agent-kit-context7" in claude_config
+    assert "CONTEXT7_API_KEY" not in claude_config
     codex_config = (data / "test-home/.codex/config.toml").read_text(encoding="utf-8")
     assert "agent-kit-context7" in codex_config
     assert "CONTEXT7_API_KEY" not in codex_config
@@ -484,30 +485,22 @@ def test_stdio_mcp_with_environment_is_registered_through_launcher(
         for variable in variables:
             monkeypatch.setenv(variable, "fixture-value")
     calls: list[list[str]] = []
-    client_commands: dict[str, list[str]] = {
-        "/usr/bin/codex": ["/usr/bin/docker", "run"],
-        "/usr/bin/claude": ["/usr/bin/docker", "run"],
-    }
-
     def runner(args, **kwargs):
         calls.append(list(args))
         if list(args[:3]) == ["git", "remote", "-v"]:
             return CommandResult(tuple(args), 0, "origin https://github.com/acme/repo.git (fetch)\n", "")
-        if "add" in args and f"agent-kit-{server}" in args:
-            client_commands[args[0]] = list(args[args.index("--") + 1:])
-        if "get" in args and f"agent-kit-{server}" in args and args[0] in client_commands:
-            command = client_commands[args[0]]
-            output = json.dumps({"transport": {"type": "stdio", "command": command[0], "args": command[1:]}}) if Path(args[0]).name == "codex" else " ".join(command)
-            return CommandResult(tuple(args), 0, output, "")
+        assert "mcp" not in args
         return CommandResult(tuple(args), 1 if "get" in args else 0, "", "")
 
     state_path = register_native_mcp(repository, paths, project=project, access_profile="administrator", runner=runner)
 
     additions = [call for call in calls if "add" in call and f"agent-kit-{server}" in call]
     contract_path = paths.installations / "clients/shared/mcp-launchers" / f"{server}.json"
-    assert len(additions) == 1
-    assert sum("remove" in call and f"agent-kit-{server}" in call for call in calls) == 1
-    assert all(call[call.index("--") + 1:] == [sys.executable, "-m", "agent_engineering_kit.mcp_launcher", str(contract_path.resolve())] for call in additions)
+    assert additions == []
+    assert not any("mcp" in call for call in calls)
+    entry = json.loads((data / "test-home/.claude.json").read_text(encoding="utf-8"))["mcpServers"][f"agent-kit-{server}"]
+    assert entry == {"type": "stdio", "command": sys.executable,
+                     "args": ["-m", "agent_engineering_kit.mcp_launcher", str(contract_path.resolve())]}
     assert all(variable not in json.dumps(additions) for variable in variables)
     contract = json.loads(contract_path.read_text(encoding="utf-8"))
     assert contract["required_environment"] == list(variables)
@@ -641,18 +634,18 @@ def test_launcher_contract_is_removed_when_server_no_longer_needs_it(tmp_path: P
 
     assert not contract.exists()
     additions = [call for call in calls if "add" in call]
+    assert additions == []
+    servers = json.loads((data / "test-home/.claude.json").read_text(encoding="utf-8"))["mcpServers"]
     if route == "direct":
-        sentry = [call for call in additions if "agent-kit-sentry" in call]
-        assert len(sentry) == 1
-        assert all(call[call.index("--") + 1:] == ["/usr/bin/npx", "-y", "@sentry/mcp-server@0.42.0", "--skills=inspect", "--sentry-dsn="] for call in sentry)
+        assert servers["agent-kit-sentry"] == {"type": "stdio", "command": "/usr/bin/npx",
+            "args": ["-y", "@sentry/mcp-server@0.42.0", "--skills=inspect", "--sentry-dsn="]}
     else:
-        assert not any("agent-kit-sentry" in call for call in additions)
+        assert "agent-kit-sentry" not in servers
     if route == "docker":
-        gateway = [call for call in additions if "agent-kit-docker" in call]
-        assert len(gateway) == 1
-        assert all(call[call.index("--") + 1:] == ["/usr/bin/docker", "mcp", "gateway", "run", "--profile", "agent-engineering-kit"] for call in gateway)
+        assert servers["agent-kit-docker"] == {"type": "stdio", "command": "/usr/bin/docker",
+            "args": ["mcp", "gateway", "run", "--profile", "agent-engineering-kit"]}
         rows = json.loads(state_path.read_text(encoding="utf-8"))["registrations"]
-        assert sum(row.get("mcp") == "sentry" and row["status"] == "DOCKER_ROUTED" for row in rows) == 1
+        assert sum(row.get("mcp") == "sentry" and row["status"] == "DOCKER_ROUTED" for row in rows) == 4
 
 
 def test_registration_failure_does_not_persist_client_output_with_credentials(tmp_path: Path, monkeypatch) -> None:
@@ -664,6 +657,14 @@ def test_registration_failure_does_not_persist_client_output_with_credentials(tm
 
     def runner(args, **kwargs):
         return CommandResult(tuple(args), 1, "client echo fixture-private-value", "failure fixture-private-value")
+
+    from agent_engineering_kit import io
+    original_write = io.atomic_write
+    def fail_claude(path, content):
+        if path.name == ".claude.json":
+            raise PermissionError("failure fixture-private-value")
+        original_write(path, content)
+    monkeypatch.setattr(io, "atomic_write", fail_claude)
 
     state_path = register_native_mcp(repository, paths, runner=runner)
 
@@ -722,11 +723,11 @@ def test_confirmed_docker_route_replaces_native_server_with_one_gateway(
     register_native_mcp(repository, paths, project=project, access_profile="administrator", runner=runner)
 
     additions = [args for args in calls if "add" in args]
-    assert not any("agent-kit-context7" in args for args in additions)
-    gateway = [args for args in additions if "agent-kit-docker" in args]
-    assert len(gateway) == 1
-    assert all(Path(args[-6]).name == "docker" for args in gateway)
-    assert all(args[-5:] == ["mcp", "gateway", "run", "--profile", "agent-engineering-kit"] for args in gateway)
+    assert additions == []
+    servers = json.loads((data / "test-home/.claude.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert "agent-kit-context7" not in servers
+    assert servers["agent-kit-docker"] == {"type": "stdio", "command": "/usr/bin/docker",
+        "args": ["mcp", "gateway", "run", "--profile", "agent-engineering-kit"]}
 
 
 def test_write_capable_scm_server_is_not_registered_under_readonly_profile(
@@ -769,26 +770,14 @@ def test_blocked_mcp_is_removed_from_previously_registered_native_clients(tmp_pa
     data = tmp_path / "data"
     paths = KitPaths(repository, data, data / "runtime", data / "projects", data / "overrides")
     monkeypatch.setattr("agent_engineering_kit.clients.shutil.which", lambda name: f"/usr/bin/{name}" if name in {"codex", "claude", "npx"} else None)
-    client_state = {"claude-code": {"user-owned"}}
-
+    config = data / "test-home/.claude.json"
+    config.parent.mkdir(parents=True)
+    config.write_text(json.dumps({"mcpServers": {"user-owned": {"command": "user-mcp"}}}))
     def runner(args, **kwargs):
-        client = "claude-code"
-        if args[2] == "get":
-            name = args[3]
-            if name not in client_state[client]:
-                return CommandResult(tuple(args), 1, "", "не найден")
-            return CommandResult(tuple(args), 0, "https://mcp.context7.com/mcp/oauth", "")
-        if args[2] == "add":
-            name = args[args.index("--scope") + 2]
-            client_state[client].add(name)
-            return CommandResult(tuple(args), 0, "", "")
-        if args[2] == "remove":
-            client_state[client].discard(args[3])
-            return CommandResult(tuple(args), 0, "", "")
-        return CommandResult(tuple(args), 1, "", "неподдерживаемая команда")
-
+        assert "mcp" not in args
+        return CommandResult(tuple(args), 0, "", "")
     register_native_mcp(repository, paths, runner=runner)
-    assert "agent-kit-context7" in client_state["claude-code"]
+    assert "agent-kit-context7" in json.loads(config.read_text())["mcpServers"]
     assert "agent-kit-context7" in (data / "test-home/.codex/config.toml").read_text(encoding="utf-8")
 
     (paths.state / "docker-mcp-toolkit.json").write_text(
@@ -805,15 +794,13 @@ def test_blocked_mcp_is_removed_from_previously_registered_native_clients(tmp_pa
     write_yaml(paths.overrides / "global/access.yaml", {"version": 1, "mcp": {"allow": [], "block": ["context7"]}})
     state_path = register_native_mcp(repository, paths, runner=runner)
 
-    assert "agent-kit-context7" not in client_state["claude-code"]
-    assert "agent-kit-docker" not in client_state["claude-code"]
-    assert "user-owned" in client_state["claude-code"]
+    assert json.loads(config.read_text())["mcpServers"] == {"user-owned": {"command": "user-mcp"}}
     codex_config = (data / "test-home/.codex/config.toml").read_text(encoding="utf-8")
     assert "agent-kit-context7" not in codex_config
     assert "agent-kit-docker" not in codex_config
     rows = json.loads(state_path.read_text(encoding="utf-8"))["registrations"]
     disabled = [row for row in rows if row.get("mcp") == "context7" and row["status"] == "DISABLED"]
-    assert {row["client"] for row in disabled} == {"claude-code"}
+    assert {row["client"] for row in disabled} == {"claude-code", "codex", "cline", "opencode"}
 
 
 def test_missing_cli_does_not_block_codex_config_sync(tmp_path: Path, monkeypatch) -> None:

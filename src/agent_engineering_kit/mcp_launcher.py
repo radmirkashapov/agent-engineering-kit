@@ -101,7 +101,10 @@ def _canonical_data_home(value: object) -> bool:
 
 def _atomic_write_contract(directory: ManagedDirectory, name: str, content: str) -> None:
     """Атомарно записать контракт, не покидая закреплённый managed-каталог."""
-    directory.file_info(name)
+    if directory.file_info(name) is not None:
+        with directory.read(name) as stream:
+            if stream is not None and stream.read() == content:
+                return
     if directory.descriptor is None:
         atomic_write(directory.path / name, content)
         return

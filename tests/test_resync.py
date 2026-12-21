@@ -177,14 +177,14 @@ def test_resync_continues_if_required_native_mcp_registration_fails_without_dock
             "cline": cline_config,
             "opencode": home / ".config/opencode/opencode.json",
         }[client]
-        atomic_write = clients_module.atomic_write
+        atomic_write = clients_module.write_if_changed
 
         def fail_mcp_config_write(path, content):
             if path == target and (client != "opencode" or '"mcp":' in content):
                 raise PermissionError("test MCP config is not writable")
             return atomic_write(path, content)
 
-        monkeypatch.setattr(clients_module, "atomic_write", fail_mcp_config_write)
+        monkeypatch.setattr(clients_module, "write_if_changed", fail_mcp_config_write)
 
     original_config = codex_config.read_text(encoding="utf-8")
 

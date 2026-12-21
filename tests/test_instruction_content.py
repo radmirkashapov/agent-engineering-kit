@@ -14,6 +14,18 @@ from conftest import write_yaml
 REPOSITORY = Path(__file__).resolve().parents[1]
 
 
+def test_session_preflight_is_bounded_and_reload_does_not_repeat_it(tmp_path):
+    paths = kit_paths(tmp_path)
+    home = tmp_path / "home"
+    expose_native_instructions(REPOSITORY, paths, home=home)
+    for path in (REPOSITORY / "AI.md", home / ".codex/AGENTS.md", home / ".cline/rules/agent-engineering-kit.md"):
+        text = path.read_text(encoding="utf-8")
+        assert "один раз" in text
+        assert "не требуют нового `resync`" in text
+        assert "останови автоматические попытки" in text
+        assert "До анализа задачи, ответа, tool call или изменения файла обязательно" not in text
+
+
 def kit_paths(root: Path) -> KitPaths:
     data = root / 'data with spaces'
     return KitPaths(REPOSITORY, data, data / 'runtime', data / 'projects', data / 'overrides')
