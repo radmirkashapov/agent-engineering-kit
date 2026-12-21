@@ -214,8 +214,7 @@ def test_global_toggle_updates_managed_instruction_files(isolated_data: Path, ca
     assert "отключён" in capsys.readouterr().out
     status_path = isolated_data / "state/agent-kit-status.json"
     assert json.loads(status_path.read_text(encoding="utf-8"))["enabled"] is False
-    managed = (home / ".codex/AGENTS.md").read_text(encoding="utf-8")
-    assert "Не применяй профили" in managed
+    assert not (home / ".codex/AGENTS.md").exists()
 
     assert run(["enable"]) == 0
     capsys.readouterr()

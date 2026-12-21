@@ -58,6 +58,8 @@ def write_if_changed(path: Path, content: str) -> bool:
             return False
     except FileNotFoundError:
         pass
+    from .client_restore import before_file_write
+    before_file_write(path, content)
     atomic_write(path, content)
     return True
 

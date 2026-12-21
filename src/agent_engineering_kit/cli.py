@@ -102,8 +102,8 @@ def _parser() -> argparse.ArgumentParser:
     help_command = subs.add_parser("help", help="Показать справку по команде или разделу")
     help_command.add_argument("topic", nargs="*", help="Путь команды, например: mcp docker")
     subs.add_parser("install", help="Установить desired-state environment без обновления checkout")
-    subs.add_parser("disable", help="Глобально отключить применение профилей и правил Agent Kit")
-    enable = subs.add_parser("enable", help="Глобально включить применение профилей и правил Agent Kit")
+    subs.add_parser("disable", help="Отключить Kit и восстановить клиентские настройки до его подключения")
+    enable = subs.add_parser("enable", help="Включить Kit и повторно подключить инструкции, модели, MCP и skills")
     enable.add_argument("--reset", action="store_true", help="Удалить machine-local state и вернуть значение по умолчанию")
     subs.add_parser("status", help="Показать глобальное состояние Agent Kit")
     instructions = subs.add_parser('instructions', help='Прочитать полные effective-инструкции для текущего проекта')
@@ -830,7 +830,27 @@ def run(argv: list[str] | None = None) -> int:
                 state = read_status(paths)
             else:
                 state = set_enabled(paths, args.command == "enable")
-            expose_native_instructions(repository, paths, agent_kit_enabled=state.enabled)
+            if state.enabled:
+                from .clients import sync_clients, expose_native_skills
+                project = find_project(Path.cwd())
+                sync_clients(repository, paths, project=project)
+                sync_client_models(repository, paths)
+                expose_native_skills(repository, paths, project=project)
+                expose_native_instructions(repository, paths)
+                from .policy import effective_policy
+                profile = effective_policy(repository, paths, project).values.get("mcp.access_profile", "readonly")
+                register_native_mcp(repository, paths, project=project, access_profile=profile)
+            else:
+                from .client_restore import restore_clients
+                report = restore_clients(repository, paths)
+                print(f"Восстановлены клиентские файлы: {len(set(report.restored))}")
+                for warning in report.warnings:
+                    print("WARNING: " + warning)
+                for path in sorted(set(report.conflicts)):
+                    print("WARNING: Сохранены пользовательские изменения; требуется проверка: " + path)
+                if report.conflicts:
+                    print("Agent Engineering Kit отключён; восстановление требует проверки")
+                    return 1
             print("Agent Engineering Kit включён" if state.enabled else "Agent Engineering Kit отключён")
             return 0
         if args.command == "validate":

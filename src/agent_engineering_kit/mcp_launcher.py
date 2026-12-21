@@ -225,6 +225,9 @@ def launch(
         paths = KitPaths(contract_path.parent, data, data / "runtime", data / "projects", data / "overrides")
     elif paths is None:
         paths = resolve_paths()  # Совместимость с уже зарегистрированными контрактами v1.
+    from .agent_kit_state import read_status
+    if not read_status(paths).enabled:
+        raise AgentKitError("Agent Kit отключён: запуск managed MCP запрещён; выполните agent-kit enable")
     inherited = dict(os.environ if environ is None else environ)
     vault = McpCredentialStore(paths).load()
     sources = set(contract.environment.values()) | set(contract.required_environment)

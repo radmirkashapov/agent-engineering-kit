@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .errors import AgentKitError
+from .client_restore import publish_clients
 from .io import write_if_changed, load_json, load_yaml
 from .model_credentials import ModelCredentialStore
 from .models import load_policy, validate_models
@@ -416,6 +417,7 @@ def _sync_cline(
             "changed": providers_changed or models_changed}
 
 
+@publish_clients
 def sync_client_models(
     repository: Path, paths: KitPaths, *, home: Path | None = None, clients: Iterable[str] | None = None,
     environment: dict[str, str] | None = None,
