@@ -7,7 +7,7 @@ import hashlib
 import errno
 import os
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from .conventions import load_conventions
@@ -123,8 +123,29 @@ def resync(repository: Path, paths: KitPaths, *, project: LogicalProject | None 
            update_kit: bool = True, install_security: bool = True, expose_native: bool = True,
            force: bool = False) -> ResyncReport:
     with _resync_lock(paths):
-        return _resync(repository, paths, project=project, update_kit=update_kit,
-                       install_security=install_security, expose_native=expose_native, force=force)
+        if update_kit:
+            update_repository(repository)
+        ensure_runtime(paths)
+        from .startup_check import StartupCheck
+        check = StartupCheck(repository, paths, project, {"security": install_security, "native": expose_native})
+        current = revision(repository)
+        cached = None if force or not read_status(paths).enabled else check.load(current)
+        if cached is not None:
+            warnings = []
+            if project:
+                from .memory_events import enqueue
+                if message := enqueue(project, paths, check_changes=True):
+                    warnings.append(message)
+            return replace(cached, changed=False, env_imports=[], warnings=warnings)
+        try:
+            before = check.inputs(current)
+        except (OSError, ValueError, RuntimeError, AgentKitError):
+            before = None
+        report = _resync(repository, paths, project=project, update_kit=False,
+                         install_security=install_security, expose_native=expose_native, force=force)
+        if read_status(paths).enabled:
+            check.save(report, before)
+        return report
 
 
 def _resync(
@@ -141,7 +162,6 @@ def _resync(
     if update_kit:
         update_repository(repository)
     read_settings(repository, paths.overrides, project.identifier if project else None)
-    ensure_runtime(paths)
     agent_kit_enabled = read_status(paths).enabled
     initialize_override_workspace(repository, paths)
     current_revision = revision(repository)
@@ -353,7 +373,8 @@ def _resync(
         from .bindings import repository_paths
         for root in repository_paths(project, paths).values():
             install_memory_hooks(root)
-        enqueue(project, paths)
+        if message := enqueue(project, paths, check_changes=True):
+            warnings.append(message)
     return ResyncReport(
         current_revision, security_state, skill_inventory, mcp_state,
         [str(path) for path in generated], changed, incomplete, project_skills,
