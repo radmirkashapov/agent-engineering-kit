@@ -123,3 +123,5 @@ jobs:
         run: python -m pytest -q tests/test_process.py
       - name: Проверить Windows MCP launcher и настоящий npx
         run: python -m pytest -q tests/test_mcp_launcher.py -k windows
+      - name: Проверить повторную синхронизацию без перезапуска MCP
+        run: python -m pytest -q tests/test_resync_lifecycle.py

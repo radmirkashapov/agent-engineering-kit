@@ -107,7 +107,7 @@ def render_instructions(
     scope_instruction = (
         'Проектный effective-снимок уже получен для этой области; повторять его чтение не требуется. '
         if project_id else
-        'Для текущего logical project выполни `agent-kit instructions` из его рабочей папки после resync. '
+        'Для текущего logical project один раз получи `agent-kit instructions` из его рабочей папки. '
     )
     lines = [
         '# Agent Engineering Kit — effective instructions', '',

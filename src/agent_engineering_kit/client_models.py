@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .errors import AgentKitError
-from .io import atomic_write, load_json, load_yaml
+from .io import write_if_changed, load_json, load_yaml
 from .model_credentials import ModelCredentialStore
 from .models import load_policy, validate_models
 from .paths import KitPaths, ensure_runtime
@@ -111,7 +111,7 @@ def _load_state(paths: KitPaths) -> dict[str, Any]:
 
 
 def _write_state(paths: KitPaths, state: dict[str, Any]) -> None:
-    atomic_write(_state_path(paths), json.dumps({"version": 1, **state}, ensure_ascii=False, indent=2) + "\n")
+    write_if_changed(_state_path(paths), json.dumps({"version": 1, **state}, ensure_ascii=False, indent=2) + "\n")
 
 
 def _toml_value(value: str) -> str:
@@ -192,7 +192,7 @@ def _sync_codex(providers: Iterable[dict[str, Any]], paths: KitPaths, home: Path
         owned.add(identifier)
         synchronized.append(identifier)
     if changed:
-        atomic_write(config_path, content)
+        write_if_changed(config_path, content)
     state["codex"] = sorted(owned)
     _write_state(paths, state)
     return {"status": "SYNCED", "path": str(config_path), "providers": synchronized, "changed": changed}
@@ -268,7 +268,7 @@ def _sync_opencode(providers: Iterable[dict[str, Any]], models: dict[str, list[d
     changed = previous != json.dumps(document, ensure_ascii=False, sort_keys=True) or not config_path.is_file()
     try:
         if changed:
-            atomic_write(config_path, serialized)
+            write_if_changed(config_path, serialized)
     except OSError:
         return {"status": "CONFIG_REQUIRED", "path": str(config_path), "changed": False,
                 "reason": "Agent Kit needs permission to write the OpenCode user configuration"}
@@ -383,12 +383,14 @@ def _sync_cline(
             # providers.json is Cline's owner-only credential storage. Never
             # overwrite a value configured by the developer or OAuth state.
             settings["apiKey"] = credential_values[credential_name]
-        stored_providers[identifier] = {
+        record = {
             **existing_record,
             "settings": settings,
-            "updatedAt": timestamp,
             "tokenSource": existing_record.get("tokenSource", "manual"),
         }
+        if record != existing_record:
+            record["updatedAt"] = timestamp
+        stored_providers[identifier] = record
         model_map = dict(stored_catalog.get(identifier, {})) if isinstance(stored_catalog.get(identifier), dict) else {}
         model_map["_agent_kit_managed"] = True
         model_map["provider"] = {
@@ -402,15 +404,16 @@ def _sync_cline(
         stored_catalog[identifier] = model_map
         synchronized.append(identifier)
     try:
-        atomic_write(providers_path, json.dumps(provider_document, ensure_ascii=False, indent=2) + "\n")
-        atomic_write(models_path, json.dumps(models_document, ensure_ascii=False, indent=2) + "\n")
+        providers_changed = write_if_changed(providers_path, json.dumps(provider_document, ensure_ascii=False, indent=2) + "\n")
+        models_changed = write_if_changed(models_path, json.dumps(models_document, ensure_ascii=False, indent=2) + "\n")
     except OSError:
         return {"status": "CONFIG_REQUIRED", "paths": [str(providers_path), str(models_path)], "changed": False,
                 "reason": "Agent Kit needs permission to write Cline provider settings"}
     state = _load_state(paths)
     state["cline"] = sorted(synchronized)
     _write_state(paths, state)
-    return {"status": "SYNCED", "paths": [str(providers_path), str(models_path)], "providers": synchronized, "changed": True}
+    return {"status": "SYNCED", "paths": [str(providers_path), str(models_path)], "providers": synchronized,
+            "changed": providers_changed or models_changed}
 
 
 def sync_client_models(

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import hashlib
+import errno
+import os
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -82,7 +85,49 @@ def build_session_manifest(
     }
 
 
-def resync(
+@contextmanager
+def _resync_lock(paths: KitPaths):
+    """Один resync на data home; повторный вход не ждёт и не порождает очередь."""
+    path = paths.locks / "resync.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    acquired = False
+    try:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                if os.fstat(descriptor).st_size == 0:
+                    os.write(descriptor, b"\0")
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquired = True
+        except OSError as error:
+            if error.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+                raise
+            raise AgentKitError("Resync уже выполняется для этого data home; не запускайте автоматические повторы") from None
+        yield
+    finally:
+        if acquired:
+            if os.name == "nt":
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+
+
+def resync(repository: Path, paths: KitPaths, *, project: LogicalProject | None = None,
+           update_kit: bool = True, install_security: bool = True, expose_native: bool = True,
+           force: bool = False) -> ResyncReport:
+    with _resync_lock(paths):
+        return _resync(repository, paths, project=project, update_kit=update_kit,
+                       install_security=install_security, expose_native=expose_native, force=force)
+
+
+def _resync(
     repository: Path,
     paths: KitPaths,
     *,

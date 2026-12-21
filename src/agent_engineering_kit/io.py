@@ -51,6 +51,17 @@ def atomic_write(path: Path, content: str) -> None:
             os.unlink(temporary)
 
 
+def write_if_changed(path: Path, content: str) -> bool:
+    """Не будить file watchers клиента, если опубликованные байты не изменились."""
+    try:
+        if path.read_bytes() == content.encode("utf-8"):
+            return False
+    except FileNotFoundError:
+        pass
+    atomic_write(path, content)
+    return True
+
+
 def markdown_frontmatter(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---\n"):
