@@ -50,6 +50,10 @@ python -m pip install -e '.[dev]'
 
 ## Corporate fork в GitLab
 
+Для обновлений источником служит Git upstream текущей deployment-ветки. Kit использует настроенный remote и его ветку для явного `git pull --ff-only --no-rebase`; отдельного обращения к `origin` нет. Поэтому `corporate`, `origin` и другие имена remote равноправны, а адрес корпоративного хоста не нужно повторять в настройках Kit. Git-аутентификация и `url.*.insteadOf` продолжают работать штатно. Локальные коммиты автоматически не перебазируются.
+
+После смены адреса checkout проверьте `git branch -vv`. При необходимости выполните `git remote set-url origin <corporate-url>`, `git fetch origin` и `git branch --set-upstream-to=origin/main` на deployment-ветке. Подставьте имя своей корпоративной ветки. Эти Git-команды одинаковы в Windows, Linux и macOS. Без upstream либо в detached HEAD обновление требует настройки Git; для сознательно закреплённой ревизии используйте `resync --no-update`.
+
 Создайте корпоративную копию исходного GitHub-репозитория в GitLab и ведите корпоративные правила как проверенные изменения через PR/MR. Для установки клонируйте именно внутренний URL:
 
 ```bash

@@ -11,6 +11,7 @@ from .clients import sync_clients
 from .errors import AgentKitError
 from .io import atomic_write
 from .paths import KitPaths, ensure_runtime
+from .redaction import redact_diagnostic
 
 
 def _git(repository: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -29,14 +30,23 @@ def update_repository(repository: Path) -> None:
         raise AgentKitError("Repository kit не является рабочим Git checkout")
     if status.stdout.strip():
         raise AgentKitError("Sync остановлен: в deployment checkout есть незакоммиченные изменения")
-    remote = _git(repository, "remote", "get-url", "origin")
-    if remote.returncode == 0:
-        fetched = _git(repository, "fetch", "origin")
-        if fetched.returncode != 0:
-            raise AgentKitError(f"git fetch origin завершился ошибкой: {fetched.stderr.strip()}")
-        pulled = _git(repository, "pull", "--ff-only")
-        if pulled.returncode != 0:
-            raise AgentKitError(f"git pull --ff-only завершился ошибкой: {pulled.stderr.strip()}")
+    branch = _git(repository, "symbolic-ref", "--quiet", "--short", "HEAD")
+    if branch.returncode:
+        raise AgentKitError("Обновление Kit требует checkout ветки, а не detached HEAD; используйте --no-update для закреплённой ревизии")
+    name = branch.stdout.strip()
+    remote = _git(repository, "config", "--get", f"branch.{name}.remote")
+    merge = _git(repository, "config", "--get-all", f"branch.{name}.merge")
+    refs = merge.stdout.splitlines()
+    if remote.returncode or merge.returncode or len(refs) != 1 or not refs[0].startswith("refs/heads/"):
+        raise AgentKitError("Для ветки Kit не настроен единственный upstream; задайте git branch --set-upstream-to=<remote>/<branch> или используйте --no-update")
+    source = remote.stdout.strip()
+    if source != "." and _git(repository, "remote", "get-url", "--", source).returncode:
+        raise AgentKitError("Tracking remote Kit не найден; проверьте настройки Git или используйте --no-update")
+    # Git сам разрешает URL remote (включая insteadOf и корпоративные hosts).
+    # Не используем origin по умолчанию и не переносим URL/credentials в Kit.
+    pulled = _git(repository, "pull", "--ff-only", "--no-rebase", "--", source, refs[0])
+    if pulled.returncode:
+        raise AgentKitError("git pull --ff-only из tracking remote завершился ошибкой: " + redact_diagnostic(pulled.stderr.strip()))
 
 
 def record_sync(repository: Path, paths: KitPaths) -> tuple[str, list[Path]]:
