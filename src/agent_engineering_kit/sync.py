@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import subprocess
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .clients import sync_clients
 from .errors import AgentKitError
-from .io import atomic_write
+from .io import atomic_write, load_yaml
 from .paths import KitPaths, ensure_runtime
 from .redaction import redact_diagnostic
 
@@ -23,6 +24,41 @@ def revision(repository: Path) -> str:
     return completed.stdout.strip() if completed.returncode == 0 else "uncommitted"
 
 
+def corporate_update_source(repository: Path) -> tuple[str, str] | None:
+    """Явный корпоративный источник; пустая настройка оставляет Git upstream."""
+    path = repository / "catalog/corporate/kit-update.yaml"
+    if not path.exists():
+        return None
+    try:
+        value = load_yaml(path)
+    except AgentKitError:
+        raise AgentKitError("Некорректный YAML catalog/corporate/kit-update.yaml") from None
+    if (type(value.get("version")) is not int or value["version"] != 1
+            or set(value) - {"version", "url", "branch"}):
+        raise AgentKitError("kit-update.yaml: ожидаются version: 1, url и branch")
+    url, branch = value.get("url"), value.get("branch")
+    if url is None and branch is None:
+        return None
+    if not isinstance(url, str) or not url.strip() or not isinstance(branch, str) or not branch.strip():
+        raise AgentKitError("kit-update.yaml: заполните url и branch вместе либо оставьте оба null")
+    url, branch = url.strip(), branch.strip()
+    if any(ord(char) < 32 or ord(char) == 127 for char in url):
+        raise AgentKitError("kit-update.yaml: URL содержит управляющие символы")
+    try:
+        if "://" in url:
+            parsed = urlsplit(url)
+            if (parsed.password is not None or parsed.query or parsed.fragment
+                    or (parsed.scheme in {"http", "https"} and parsed.username is not None)
+                    or (parsed.scheme != "file" and not parsed.hostname)):
+                raise ValueError()
+    except ValueError:
+        raise AgentKitError("kit-update.yaml: используйте URL без паролей, HTTP userinfo, query и fragment; аутентификацию настройте в Git") from None
+    ref = "refs/heads/" + branch
+    if _git(repository, "check-ref-format", ref).returncode:
+        raise AgentKitError("kit-update.yaml: branch должен содержать корректное имя Git-ветки")
+    return url, ref
+
+
 def update_repository(repository: Path) -> None:
     """Обновить только чистый deployment checkout без merge/reset."""
     status = _git(repository, "status", "--porcelain")
@@ -33,7 +69,13 @@ def update_repository(repository: Path) -> None:
     branch = _git(repository, "symbolic-ref", "--quiet", "--short", "HEAD")
     if branch.returncode:
         raise AgentKitError("Обновление Kit требует checkout ветки, а не detached HEAD; используйте --no-update для закреплённой ревизии")
-    name = branch.stdout.strip()
+    source, ref = corporate_update_source(repository) or _tracking_source(repository, branch.stdout.strip())
+    pulled = _git(repository, "pull", "--ff-only", "--no-rebase", "--", source, ref)
+    if pulled.returncode:
+        raise AgentKitError("git pull --ff-only из источника обновления Kit завершился ошибкой: " + redact_diagnostic(pulled.stderr.strip()))
+
+
+def _tracking_source(repository: Path, name: str) -> tuple[str, str]:
     remote = _git(repository, "config", "--get", f"branch.{name}.remote")
     merge = _git(repository, "config", "--get-all", f"branch.{name}.merge")
     refs = merge.stdout.splitlines()
@@ -44,9 +86,7 @@ def update_repository(repository: Path) -> None:
         raise AgentKitError("Tracking remote Kit не найден; проверьте настройки Git или используйте --no-update")
     # Git сам разрешает URL remote (включая insteadOf и корпоративные hosts).
     # Не используем origin по умолчанию и не переносим URL/credentials в Kit.
-    pulled = _git(repository, "pull", "--ff-only", "--no-rebase", "--", source, refs[0])
-    if pulled.returncode:
-        raise AgentKitError("git pull --ff-only из tracking remote завершился ошибкой: " + redact_diagnostic(pulled.stderr.strip()))
+    return source, refs[0]
 
 
 def record_sync(repository: Path, paths: KitPaths) -> tuple[str, list[Path]]:

@@ -48,8 +48,13 @@ def validate_instance(instance: Any, schema_path: Path, label: str) -> Validatio
 
 def validate_repository_schemas(repository: Path) -> ValidationResult:
     from .io import load_yaml
+    from .sync import corporate_update_source
 
     result = ValidationResult()
+    try:
+        corporate_update_source(repository)
+    except Exception as error:
+        result.error("schemas", str(error))
     for data_name, schema_name in SCHEMA_TARGETS.items():
         data_path = repository / data_name
         schema_path = repository / schema_name

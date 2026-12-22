@@ -1,0 +1,9 @@
+# Источник обновления самого Kit для всех устройств корпоративного fork.
+# Заполните url и branch вместе; они имеют приоритет над Git upstream checkout.
+# Аутентификация — через Git credential manager или SSH, без токенов в YAML.
+# Пример: url: https://git.company.example/platform/agent-engineering-kit.git
+#         branch: main
+# Оба null сохраняют обновление из upstream текущей ветки Git.
+version: 1
+url: null
+branch: null

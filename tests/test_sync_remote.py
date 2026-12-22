@@ -78,3 +78,63 @@ def test_failed_pull_diagnostic_hides_remote_credentials(checkout, monkeypatch):
         update_repository(local)
     assert 'private-value' not in str(caught.value)
     assert 'user:' not in str(caught.value)
+
+
+def test_corporate_file_overrides_upstream_even_without_tracking_configuration(checkout):
+    from conftest import write_yaml
+    remote, local = checkout
+    write_yaml(remote / 'catalog/corporate/kit-update.yaml', {'version': 1, 'url': str(remote), 'branch': 'delivery'})
+    commit(remote, 'corporate-source')
+    git(local, 'pull', '--ff-only', 'corporate', 'delivery')
+    git(local, 'branch', '--unset-upstream')
+    expected = commit(remote, 'configured-update')
+    update_repository(local)
+    assert git(local, 'rev-parse', 'HEAD') == expected
+    # The update must not rewrite the checkout's Git settings.
+    assert git(local, 'config', '--get-regexp', '^remote.origin.url$').endswith('unreachable')
+
+
+def test_empty_corporate_source_keeps_upstream_behavior(checkout):
+    from conftest import write_yaml
+    remote, local = checkout
+    write_yaml(remote / 'catalog/corporate/kit-update.yaml', {'version': 1, 'url': None, 'branch': None})
+    commit(remote, 'optional-source')
+    git(local, 'pull', '--ff-only', 'corporate', 'delivery')
+    expected = commit(remote, 'upstream-update')
+    update_repository(local)
+    assert git(local, 'rev-parse', 'HEAD') == expected
+
+
+@pytest.mark.parametrize('config', [
+    {'version': 1, 'url': 'https://git.corp.example/kit'},
+    {'version': 1, 'branch': 'main'},
+    {'version': 1, 'url': 'https://git.corp.example/kit', 'branch': 'main:another'},
+    {'version': 1, 'url': 'https://git.corp.example/kit', 'branch': '../main'},
+    {'version': 1, 'url': 'https://git.corp.example/kit', 'branch': 'main', 'typo': True},
+    {'version': True},
+    {'version': 2},
+    {'version': 1, 'url': 'https://user:private-value@git.corp.example/kit', 'branch': 'main'},
+    {'version': 1, 'url': 'https://git.corp.example/kit?token=private-value', 'branch': 'main'},
+])
+def test_invalid_corporate_source_fails_before_network_without_showing_values(checkout, config, monkeypatch):
+    from conftest import write_yaml
+    import agent_engineering_kit.sync as sync
+    _, local = checkout
+    write_yaml(local / 'catalog/corporate/kit-update.yaml', config)
+    original = sync._git
+    def no_network(root, *args):
+        assert args[0] not in {'fetch', 'pull'}
+        return original(root, *args)
+    monkeypatch.setattr(sync, '_git', no_network)
+    with pytest.raises(AgentKitError) as caught:
+        sync.corporate_update_source(local)
+    assert 'private-value' not in str(caught.value)
+
+
+def test_repository_validation_checks_corporate_update_source(checkout):
+    from conftest import write_yaml
+    from agent_engineering_kit.schema import validate_repository_schemas
+    _, local = checkout
+    write_yaml(local / 'catalog/corporate/kit-update.yaml', {'version': 1, 'branch': 'main'})
+    result = validate_repository_schemas(local)
+    assert any('kit-update.yaml' in row.message and 'вместе' in row.message for row in result.diagnostics)

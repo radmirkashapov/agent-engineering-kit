@@ -7,6 +7,19 @@
 
 Прямые push в `main` запрещены. Изменения команды и синхронизация с GitHub проходят через отдельную ветку и Merge Request в GitLab.
 
+## Источник обновления на устройствах
+
+В корпоративном fork заполните `catalog/corporate/kit-update.yaml` и проведите изменение через MR:
+
+```yaml
+# Источник обновления самого Kit, а не внешних skills или MCP.
+version: 1
+url: https://gitlab.company.example/ai/agent-engineering-kit.git
+branch: main
+```
+
+Этот источник имеет приоритет над upstream локальной ветки. Kit выполняет `git pull --ff-only --no-rebase` из него, сохраняя локальную конфигурацию remote. Оба поля `null` сохраняют обновление из Git upstream. Аутентификация — через credential manager или SSH; literal credentials в YAML не записываются. Перед merge выполните `agent-kit validate --ci`. Подробнее — [установка и обновление](../wiki/Install.md#corporate-fork-в-gitlab).
+
 ## 1. Создание копии в GitLab
 
 Если GitLab поддерживает импорт проектов, создайте новый проект через **New project → Import project → Repository by URL** и укажите:

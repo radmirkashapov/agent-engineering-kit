@@ -50,9 +50,20 @@ python -m pip install -e '.[dev]'
 
 ## Corporate fork в GitLab
 
-Для обновлений источником служит Git upstream текущей deployment-ветки. Kit использует настроенный remote и его ветку для явного `git pull --ff-only --no-rebase`; отдельного обращения к `origin` нет. Поэтому `corporate`, `origin` и другие имена remote равноправны, а адрес корпоративного хоста не нужно повторять в настройках Kit. Git-аутентификация и `url.*.insteadOf` продолжают работать штатно. Локальные коммиты автоматически не перебазируются.
+Источник обновления самого Kit задайте один раз в корпоративном fork, в `catalog/corporate/kit-update.yaml`:
 
-После смены адреса checkout проверьте `git branch -vv`. При необходимости выполните `git remote set-url origin <corporate-url>`, `git fetch origin` и `git branch --set-upstream-to=origin/main` на deployment-ветке. Подставьте имя своей корпоративной ветки. Эти Git-команды одинаковы в Windows, Linux и macOS. Без upstream либо в detached HEAD обновление требует настройки Git; для сознательно закреплённой ревизии используйте `resync --no-update`.
+```yaml
+# Общий источник обновления Kit для устройств организации.
+version: 1
+url: https://git.company.example/platform/agent-engineering-kit.git
+branch: main
+```
+
+Заполненные `url` и `branch` имеют приоритет над локальным Git upstream; их нужно задать вместе. Поддерживаются URL Git по HTTPS/SSH и SSH-адрес вида `git@git.company.example:platform/agent-engineering-kit.git`. Аутентификация настраивается через Git credential manager или SSH. Пароли, HTTP userinfo, query и fragment в URL не допускаются. Коммитите настройку через корпоративный MR вместе с остальной конфигурацией fork.
+
+При `resync` выполняется явный `git pull --ff-only --no-rebase` из заданного источника. Локальные remote и upstream не переписываются; исходный GitHub не запрашивается отдельно. Если оба поля `null` либо файла нет, источником служит upstream текущей deployment-ветки. Неизвестные поля, неполная настройка или неверная ветка дают ошибку до сетевого обновления. Проверка входит в `validate --ci`. Грязный checkout, detached HEAD и расходящаяся история не обновляются автоматически; для закреплённой ревизии используйте `resync --no-update`.
+
+Настройка общая для Windows, Linux и macOS; дополнительных параметров клиента не требуется.
 
 Создайте корпоративную копию исходного GitHub-репозитория в GitLab и ведите корпоративные правила как проверенные изменения через PR/MR. Для установки клонируйте именно внутренний URL:
 
