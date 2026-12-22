@@ -78,6 +78,14 @@ Gitleaks ставится Kit автоматически из готового r
 
 Если ошибка PowerShell отображается как `РќРµ...`, используйте актуальные `.ps1`, сохранённые в UTF‑8 с BOM, либо сохраните свою копию в этой кодировке. Это проблема чтения исходника Windows PowerShell 5.1; она не является причиной ошибки Gitleaks. Требования перечислены в [быстром старте](https://github.com/radmirkashapov/agent-engineering-kit/blob/main/README.md#что-установить-вручную).
 
+## SonarQube не зарегистрирован в клиентах
+
+Сообщение `Установка MCP не проверена; компонент не зарегистрирован` означает, что Kit сохранил ошибку установки и не опубликовал сервер. Актуальный `doctor` показывает причину рядом с `client/sonarqube: ERROR`, маскируя credentials. Состояние установки можно посмотреть через `python bootstrap/agent_kit.py mcp explain sonarqube`.
+
+Проверьте, что Docker запущен и доступны `SONARQUBE_TOKEN` и `SONARQUBE_URL` в `mcp-creds.env`, затем выполните `python bootstrap/agent_kit.py resync --no-update`. Если точный образ с закреплённым SHA-256 уже есть локально, Kit проверит его и восстановит установку и регистрацию без повторной загрузки из registry. Это работает и после сохранённого `ERROR`. Если образа нет, его загрузка по-прежнему обязательна. `--force` явно повторяет загрузку; непроверенные образы не подменяют закреплённый digest. Проверка образа не запускает контейнер.
+
+После успешной регистрации перезапустите клиент. Регистрация подтверждает настройки запуска, а успешное подключение MCP проверяется отдельно в клиенте; его ошибка может быть связана с URL SonarQube, правами token или сетевым доступом из контейнера. `doctor` не запускает MCP и не подтверждает handshake.
+
 ## MCP сообщает AUTH_REQUIRED
 
 Если Python-скрипту skill не хватает credentials, используйте `agent-kit skills creds status` и импортируйте `skills-creds.env` через `agent-kit skills creds import --from <file>`. Для именованного профиля одинаково укажите `--profile` при импорте и `profile=` в helper. Непустой env имеет приоритет перед файлом. При ошибке прав на POSIX требуются `0700` для `~/.agent-kit` и `0600` для `skills.env`/`skills.<profile>.env`. `ModuleNotFoundError: agent_engineering_kit` означает, что пакет Kit нужно установить в используемый Python/virtualenv. Подробнее — [credentials skills](https://github.com/radmirkashapov/agent-engineering-kit/blob/main/docs/runbooks/skill-credentials.md).

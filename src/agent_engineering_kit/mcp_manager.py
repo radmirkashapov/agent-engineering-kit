@@ -26,6 +26,7 @@ from .overrides import apply_local_overrides
 from .process import CommandResult, run_command
 from .projects import LogicalProject
 from .result import ValidationResult
+from .redaction import redact_diagnostic
 from .schema import validate_instance
 
 
@@ -285,7 +286,9 @@ class McpManager:
                     write_state(self.paths, "mcp", identifier, Lifecycle.NOT_INSTALLED, revision=lock.revision, reason="command не найден")
                     (result.error if item.get("required") else result.warning)("mcp-install", f"{identifier}: command не найден")
                     continue
-                if image := installation.get("image"):
+                if (image := installation.get("image")) and (
+                    not available or force or not re.fullmatch(r".+@sha256:[0-9a-f]{64}", image)
+                ):
                     pulled = self.runner([str(executable), "pull", image])
                     if not pulled.ok:
                         if not self._docker_ready(executable):
@@ -462,6 +465,9 @@ class McpManager:
                 result.info("mcp-doctor", f"{state['id']}: отключён пользователем ({state['access_reason']})")
             elif state["status"] == "inactive":
                 result.info("mcp-doctor", f"{state['id']}: не активирован признаками проекта")
+            elif state["status"] == Lifecycle.ERROR.value:
+                reason = redact_diagnostic(str(state.get("reason") or "ошибка установки; повторите resync"), secrets=vault.values())
+                result.error("mcp-doctor", f"{state['id']}: ERROR: {reason}")
             elif state["available"]:
                 result.info("mcp-doctor", f"{state['id']}: {state['status']}")
             elif desired_by_id[state["id"]].get("required"):

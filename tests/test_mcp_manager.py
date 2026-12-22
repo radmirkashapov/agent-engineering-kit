@@ -473,3 +473,25 @@ def test_effective_mcp_override_rejects_query_and_fragment_urls(
 
     with pytest.raises(AgentKitError, match="credentials"):
         McpManager(repository, paths).available()
+
+
+@pytest.mark.parametrize('previous', [Lifecycle.ERROR, Lifecycle.NOT_INSTALLED, Lifecycle.ACTIVE])
+def test_pinned_sonar_image_recovers_without_registry_access(tmp_path, monkeypatch, previous):
+    repository = Path(__file__).resolve().parents[1]
+    paths = KitPaths(repository, tmp_path, tmp_path/'runtime', tmp_path/'projects', tmp_path/'overrides')
+    item, lock = next(row for row in resolve_desired(repository, 'mcp') if row[0]['id'] == 'sonarqube')
+    calls = []
+    def runner(args, **kwargs):
+        calls.append(list(args))
+        assert 'pull' not in args and 'run' not in args
+        return CommandResult(tuple(args), 0, 'ready', '')
+    manager = McpManager(repository, paths, runner=runner)
+    manager.desired = lambda *a, **kw: [(item, lock)]
+    manager.is_enabled = lambda *a: True
+    monkeypatch.setattr(manager, 'executable', lambda _: Path('/usr/bin/docker'))
+    write_state(paths, 'mcp', 'sonarqube', previous, revision='old-revision', reason='registry unavailable')
+    assert manager.install().ok
+    state = read_state(paths, 'mcp', 'sonarqube')
+    assert state['status'] == 'ACTIVE' and state['revision'] == lock.revision
+    assert 'reason' not in state
+    assert any('inspect' in args and item['installation']['image'] in args for args in calls)

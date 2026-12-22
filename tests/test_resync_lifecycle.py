@@ -99,7 +99,8 @@ def test_unchanged_launcher_contract_keeps_file_identity(tmp_path):
     assert contract.stat().st_ino == before.st_ino
 
 
-def test_registration_never_probes_or_starts_mcp(tmp_path, monkeypatch):
+@pytest.mark.parametrize("recover_from_error", [False, True])
+def test_registration_never_probes_or_starts_mcp(tmp_path, monkeypatch, recover_from_error):
     paths = paths_for(tmp_path)
     home = tmp_path / "home"
     monkeypatch.setattr(Path, "home", lambda: home)
@@ -124,6 +125,20 @@ def test_registration_never_probes_or_starts_mcp(tmp_path, monkeypatch):
         calls.append(list(args))
         assert "mcp" not in args and "run" not in args, "Registration must not connect to servers"
         return CommandResult(tuple(args), 0, "", "")
+    if recover_from_error:
+        from agent_engineering_kit.component_state import Lifecycle, write_state
+        from agent_engineering_kit.catalog import resolve_desired
+        write_state(paths, 'mcp', 'sonarqube', Lifecycle.ERROR, reason='registry unavailable test-only-token')
+        state = register_native_mcp(REPOSITORY, paths, project=project, access_profile="administrator", runner=runner)
+        rows = [row for row in json.loads(state.read_text(encoding="utf-8"))["registrations"] if row.get('mcp') == 'sonarqube' and row.get('status') == 'ERROR']
+        assert len(rows) == 4
+        assert all('registry unavailable' in row['reason'] for row in rows)
+        assert 'test-only-token' not in state.read_text(encoding="utf-8")
+        manager = McpManager(REPOSITORY, paths, runner=runner)
+        sonar = next(row for row in resolve_desired(REPOSITORY, 'mcp') if row[0]['id'] == 'sonarqube')
+        manager.desired = lambda *a, **kw: [sonar]
+        assert manager.install(project=project).ok
+        assert not any('pull' in call for call in calls)
     state = register_native_mcp(REPOSITORY, paths, project=project, access_profile="administrator", runner=runner)
     # Injected runner deliberately selects an isolated config home.
     config = paths.data / "test-home/.claude.json"

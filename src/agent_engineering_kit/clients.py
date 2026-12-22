@@ -28,6 +28,7 @@ from .io import write_if_changed, load_json, load_yaml, markdown_frontmatter
 from .paths import KitPaths, ensure_runtime
 from .overrides import apply_local_overrides
 from .process import run_command
+from .redaction import redact_diagnostic
 from .opencode_config import config_major
 from .projects import LogicalProject
 from .project_skills import ProjectSkillRepositoryManager, redact_url
@@ -1119,7 +1120,8 @@ def register_native_mcp(
                 stale.unlink()
     credential_store = McpCredentialStore(paths)
     credential_status = {row["name"]: row["status"] for row in credential_store.status(desired.values())}
-    endpoint_values = {**os.environ, **credential_store.load()}
+    credentials = credential_store.load()
+    endpoint_values = {**os.environ, **credentials}
     registration_problems = {}
     config_desired = {}
     for identifier, item in desired.items():
@@ -1127,7 +1129,9 @@ def register_native_mcp(
             state = read_state(paths, 'mcp', identifier)
             managed = item['installation']['type'] in {'uv-tool', 'pinned-release', 'external-bootstrap'}
             if state.get('status') == Lifecycle.ERROR.value or (managed and state.get('status') != Lifecycle.ACTIVE.value):
-                raise AgentKitError('Установка MCP не проверена; компонент не зарегистрирован')
+                reason = redact_diagnostic(str(state.get('reason') or state.get('reason_code') or state.get('status')),
+                                           secrets=credentials.values())
+                raise AgentKitError('Установка MCP не проверена; компонент не зарегистрирован: ' + reason)
             if item['installation']['type'] == 'remote':
                 if not resolved_endpoint(item, endpoint_values):
                     raise AgentKitError('Endpoint MCP не настроен')

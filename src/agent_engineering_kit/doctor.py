@@ -15,6 +15,7 @@ from .paths import KitPaths, ensure_runtime
 from .policy import effective_policy
 from .projects import find_project
 from .result import ValidationResult
+from .redaction import redact_diagnostic
 from .security_tools import SecurityToolManager
 
 
@@ -70,6 +71,8 @@ def doctor(repository: Path, paths: KitPaths) -> ValidationResult:
             for row in rows:
                 status = row.get("status")
                 label = f"{row.get('client')}/{row.get('mcp', 'adapter')}: {status}"
+                if row.get("reason"):
+                    label += ": " + redact_diagnostic(str(row["reason"]), secrets=credentials.values())
                 if status == "ERROR":
                     result.error("client-mcp-doctor", label)
                 elif status in {"AUTH_REQUIRED", "CONFIG_REQUIRED", "NOT_SUPPORTED"}:

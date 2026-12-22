@@ -62,12 +62,13 @@ def redact(value: Any, *, redact_result_fields: bool = False) -> Any:
     return value
 
 
-def redact_diagnostic(value: str) -> str:
+def redact_diagnostic(value: str, *, secrets=()) -> str:
     """Clean process diagnostics before persisting or displaying them."""
     # Redact complete values before truncating, including tokens printed without
     # a key by a failed subprocess. Do not copy the environment into the report.
-    secrets = {item for key, item in os.environ.items() if item and _sensitive_key(key)}
-    for secret in sorted(secrets, key=len, reverse=True):
+    sensitive_values = {item for key, item in os.environ.items() if item and _sensitive_key(key)}
+    sensitive_values.update(item for item in secrets if isinstance(item, str) and item)
+    for secret in sorted(sensitive_values, key=len, reverse=True):
         value = value.replace(secret, REDACTED)
     value = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', value)
     value = re.sub(
