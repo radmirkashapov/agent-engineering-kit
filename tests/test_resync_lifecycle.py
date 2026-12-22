@@ -130,10 +130,10 @@ def test_registration_never_probes_or_starts_mcp(tmp_path, monkeypatch, recover_
         from agent_engineering_kit.catalog import resolve_desired
         write_state(paths, 'mcp', 'sonarqube', Lifecycle.ERROR, reason='registry unavailable test-only-token')
         state = register_native_mcp(REPOSITORY, paths, project=project, access_profile="administrator", runner=runner)
-        rows = [row for row in json.loads(state.read_text())["registrations"] if row.get('mcp') == 'sonarqube' and row.get('status') == 'ERROR']
+        rows = [row for row in json.loads(state.read_text(encoding="utf-8"))["registrations"] if row.get('mcp') == 'sonarqube' and row.get('status') == 'ERROR']
         assert len(rows) == 4
         assert all('registry unavailable' in row['reason'] for row in rows)
-        assert 'test-only-token' not in state.read_text()
+        assert 'test-only-token' not in state.read_text(encoding="utf-8")
         manager = McpManager(REPOSITORY, paths, runner=runner)
         sonar = next(row for row in resolve_desired(REPOSITORY, 'mcp') if row[0]['id'] == 'sonarqube')
         manager.desired = lambda *a, **kw: [sonar]
