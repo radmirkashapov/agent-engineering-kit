@@ -137,3 +137,31 @@ def test_doctor_ignores_optional_and_remote_oauth_variables(doctor_context, monk
 
     assert "OAUTH_ACCESS_TOKEN" not in messages
     assert "OPTIONAL_API_KEY" not in messages
+
+
+def test_doctor_displays_registration_reason_without_vault_values(doctor_context, monkeypatch):
+    import json
+    paths, server = doctor_context
+    monkeypatch.setenv('SENTRY_ACCESS_TOKEN', 'fixture-secret')
+    source = paths.data.parent / 'creds.env'
+    source.write_text('SENTRY_ACCESS_TOKEN=fixture-vault\n', encoding='utf-8')
+    McpCredentialStore(paths).import_file(source, [server])
+    paths.state.mkdir(parents=True, exist_ok=True)
+    (paths.state / 'client-mcp-registrations.json').write_text(json.dumps({'registrations': [
+        {'client': 'opencode', 'mcp': 'sonarqube', 'status': 'ERROR',
+         'reason': 'registry unavailable fixture-vault fixture-secret'}]}), encoding='utf-8')
+    result = doctor(REPOSITORY, paths)
+    messages = '\n'.join(row.message for row in result.diagnostics if row.check == 'client-mcp-doctor')
+    assert 'registry unavailable' in messages
+    assert 'fixture-vault' not in messages and 'fixture-secret' not in messages
+
+
+def test_available_executable_does_not_hide_installation_error(doctor_context, monkeypatch):
+    paths, _ = doctor_context
+    monkeypatch.setenv('SENTRY_ACCESS_TOKEN', 'fixture-secret')
+    monkeypatch.setattr(McpManager, 'list', lambda *a, **kw: [
+        {'id': 'sentry', 'status': 'ERROR', 'available': True, 'reason': 'registry failed fixture-secret'}])
+    result = doctor(REPOSITORY, paths)
+    errors = [row.message for row in result.diagnostics if row.check == 'mcp-doctor' and row.severity == 'ERROR']
+    assert any('registry failed' in message for message in errors)
+    assert 'fixture-secret' not in '\n'.join(errors)
