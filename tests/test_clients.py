@@ -66,33 +66,6 @@ def test_opencode_mcp_merge_preserves_user_servers_and_replaces_only_agent_kit_n
     assert servers["agent-kit-jira-datacenter"]["type"] == "local"
 
 
-def test_opencode_remote_mcp_records_declared_oauth_scopes(tmp_path: Path) -> None:
-    data = tmp_path / "data"
-    paths = KitPaths(tmp_path, data, data / "runtime", data / "projects", data / "overrides")
-    home = tmp_path / "home"
-
-    class Manager:
-        @staticmethod
-        def executable(_item):
-            return None
-
-    _, _, path = _sync_opencode_mcp(
-        paths,
-        {"gitlab": {
-            "id": "gitlab",
-            "installation": {
-                "type": "remote",
-                "endpoint": "https://gitlab.example.test/api/v4/mcp",
-                "oauth_scopes": ["mcp", "read_api"],
-            },
-        }},
-        Manager(), {}, home=home,
-    )
-
-    document = json.loads(Path(path).read_text(encoding="utf-8"))
-    assert document["mcp"]["servers"]["agent-kit-gitlab"]["oauth"] == {"scope": "mcp read_api"}
-
-
 def test_cline_mcp_merge_preserves_user_servers_and_replaces_only_agent_kit_namespace(tmp_path: Path) -> None:
     data = tmp_path / "data"
     paths = KitPaths(tmp_path, data, data / "runtime", data / "projects", data / "overrides")
@@ -176,33 +149,6 @@ def test_codex_mcp_merge_preserves_user_config_and_replaces_only_managed_block(t
     assert '[mcp_servers.agent-kit-jira-datacenter]' in document
     assert 'command = "/usr/bin/npx"' in document
     assert "startup_timeout_ms = 120000" in document
-
-
-def test_codex_remote_mcp_records_declared_oauth_scopes(tmp_path: Path) -> None:
-    data = tmp_path / "data"
-    paths = KitPaths(tmp_path, data, data / "runtime", data / "projects", data / "overrides")
-    home = tmp_path / "home"
-
-    class Manager:
-        @staticmethod
-        def executable(_item):
-            return None
-
-    _, _, path = _sync_codex_mcp(
-        paths,
-        {"gitlab": {
-            "id": "gitlab",
-            "installation": {
-                "type": "remote",
-                "endpoint": "https://gitlab.example.test/api/v4/mcp",
-                "oauth_scopes": ["mcp", "read_api"],
-            },
-        }},
-        Manager(), {}, home=home,
-    )
-
-    document = Path(path).read_text(encoding="utf-8")
-    assert 'scopes = ["mcp", "read_api"]' in document
 
 
 @pytest.mark.parametrize("layer", ["built-in", "external-catalog", "local-override", "local-package-override"])

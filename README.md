@@ -434,7 +434,6 @@ agent-kit project init --help
 | `agent-kit skills ...` | Просмотреть, импортировать, включить, отключить или переопределить skills. |
 | `agent-kit skills creds ...` | Импортировать общий файл credentials скриптов, проверить наличие и сгенерировать шаблон. |
 | `agent-kit mcp ...` | Просмотреть, включить, отключить или переопределить MCP. |
-| `agent-kit mcp oauth login <id>` | Синхронизировать managed MCP-конфигурации и переавторизовать remote OAuth MCP в доступных нативных CLI-клиентах. |
 | `agent-kit mcp launch-command <id>` | Создать контракт и JSON команды для ручной регистрации stdio MCP без Codex и Claude Code. |
 | `agent-kit mcp docker ...` | Управлять выделенным профилем Docker MCP Toolkit. |
 | `agent-kit override ...` | Управлять локальными overrides правил, ролей, policy, tools и harness. |
@@ -516,7 +515,7 @@ agent-kit mcp explain <id>
 
 ### Автоматическая регистрация OpenCode MCP
 
-При `resync` Kit безопасно сливает свои MCP в глобальный `~/.config/opencode/opencode.json` или существующий `opencode.jsonc`. Записи Kit всегда называются `agent-kit-<id>` и находятся в `mcp.servers`. Только они заменяются или удаляются при следующей синхронизации; все остальные серверы и поля пользователя сохраняются. Для stdio MCP Kit регистрирует private launcher, который получает credentials из local vault, поэтому значения token не записываются в OpenCode config. Для GitLab remote OAuth запись содержит declared scope `mcp read_api`; после регистрации Kit запускает native login без чтения токена.
+При `resync` Kit безопасно сливает свои MCP в глобальный `~/.config/opencode/opencode.json` или существующий `opencode.jsonc`. Записи Kit всегда называются `agent-kit-<id>` и находятся в `mcp.servers`. Только они заменяются или удаляются при следующей синхронизации; все остальные серверы и поля пользователя сохраняются. Для stdio MCP Kit регистрирует private launcher, который получает credentials из local vault, поэтому значения token не записываются в OpenCode config. Remote OAuth MCP после регистрации требуют входа в самом OpenCode.
 
 ### Docker MCP Toolkit
 
@@ -776,7 +775,7 @@ agent-kit task gc my-project TASK-123
 
 ### Codex и Codex Desktop
 
-Используются `~/.codex/AGENTS.md`, `~/.agents/skills` и `~/.codex/config.toml` (на Windows — `%USERPROFILE%\\.codex\\…`). Kit добавляет в TOML отдельный marker-блок с таблицами `mcp_servers.agent-kit-*`; пользовательские таблицы, model provider, approvals и другие поля не меняются. Для remote OAuth Kit записывает объявленный `scopes`, поэтому Codex запрашивает их и после перезапуска. Старые одноимённые записи Kit мигрируются в этот блок, а чужие записи не удаляются.
+Используются `~/.codex/AGENTS.md`, `~/.agents/skills` и `~/.codex/config.toml` (на Windows — `%USERPROFILE%\\.codex\\…`). Kit добавляет в TOML отдельный marker-блок с таблицами `mcp_servers.agent-kit-*`; пользовательские таблицы, model provider, approvals и другие поля не меняются. Старые одноимённые записи Kit мигрируются в этот блок, а чужие записи не удаляются.
 
 ### Claude Code
 
@@ -854,13 +853,7 @@ agent-kit security scan
 | OpenCode | Автоматическая: merge только `mcp.servers.agent-kit-*` в глобальном JSON/JSONC. | `agent-kit mcp enable <id> --scope global --resync` |
 | Cline | Автоматическая: merge только `mcpServers.agent-kit-*` в штатном глобальном JSON. | `agent-kit mcp enable <id> --scope global --resync` |
 
-Для удалённого MCP с OAuth, например GitLab, сначала примените регистрацию через `agent-kit mcp enable gitlab --scope global --resync`, затем выполните:
-
-```bash
-agent-kit mcp oauth login gitlab
-```
-
-Команда сначала синхронизирует managed MCP-конфигурации, затем сбрасывает прежнюю сессию и запускает native OAuth во всех доступных CLI-клиентах: Codex сохраняет `scopes = ["mcp", "read_api"]` и получает `mcp,read_api` после каждого перезапуска, а OpenCode использует scope из managed MCP config. Ограничьте запуск конкретным клиентом через `--client codex` или `--client opencode`; повторяйте параметр для нескольких клиентов. Kit не принимает произвольные scopes, не читает и не переносит токены. Для Claude Code, Claude Desktop и Cline завершите OAuth в самом клиенте: их текущие конфигурационные контракты Kit не позволяют зафиксировать произвольный OAuth scope. Для stdio MCP проверьте учётные данные через `agent-kit mcp creds status`, обновите файл импорта и перезапустите клиент. Встроенный Context7 запускается через stdio с необязательным `CONTEXT7_API_KEY`, который launcher передаёт дочернему процессу.
+Для удалённого MCP с OAuth, например GitLab, при `AUTH_REQUIRED` завершите вход в соответствующем клиенте и профиле. Для stdio MCP проверьте учётные данные через `agent-kit mcp creds status`, обновите файл импорта и перезапустите клиент. Встроенный Context7 запускается через stdio с необязательным `CONTEXT7_API_KEY`, который launcher передаёт дочернему процессу.
 
 После ротации токена обновите `mcp-creds.env` в checkout Kit и выполните `agent-kit resync --no-update`, либо явно импортируйте произвольный файл командой `agent-kit mcp creds import --from <file>`. Укажите все учётные данные, которые должны остаться: импорт целиком заменяет хранилище. Новый токен применяется при следующем запуске MCP. Команда `agent-kit mcp creds clear --yes` очищает локальное хранилище учётных данных Kit; следующий resync вновь импортирует существующий source. Клиенты и Docker Desktop управляют своими OAuth-сессиями отдельно. После настройки запустите `agent-kit security scan`.
 
